@@ -2,3 +2,4 @@ node_modules/
 vendor/
 models/
 .DS_Store
+test/fixtures/

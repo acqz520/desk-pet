@@ -1,5 +1,5 @@
 // 桌宠主进程：透明置顶窗口、拖动、缩放、全局鼠标坐标、托盘菜单。
-const { app, BrowserWindow, ipcMain, screen, Tray, Menu, nativeImage, protocol, net } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, Tray, Menu, nativeImage, protocol, net, session, systemPreferences } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const { pathToFileURL } = require('node:url');
@@ -23,6 +23,7 @@ let win;
 let tray;
 let cursorTimer;
 let drag = null; // { offsetX, offsetY }
+let tracking = false; // 面捕是否开着，由渲染层回报
 
 // 用户设置（目前只有缩放），存在 userData/settings.json，重启后保留。
 const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
@@ -116,6 +117,13 @@ function buildTrayMenu() {
     { label: '显示 / 隐藏', click: () => (win.isVisible() ? win.hide() : win.show()) },
     { label: `大小（${Math.round(settings.scale * 100)}%，按住 ⌘ 在角色上滚轮可微调）`, submenu: sizeItems },
     { label: '回到右下角', click: () => { const p = defaultPosition(); win.setPosition(p.x, p.y); } },
+    { type: 'separator' },
+    tracking
+      ? { label: '关闭面捕', click: () => sendTracking('stop') }
+      : { label: '摄像头面捕', click: () => startCameraTracking() },
+    { label: '演示面捕（用示例人像，不开摄像头）', enabled: !tracking, click: () => sendTracking('demo') },
+    { label: '重新校准', enabled: tracking, click: () => sendTracking('recalibrate') },
+    { type: 'separator' },
     { label: '始终置顶', type: 'checkbox', checked: win ? win.isAlwaysOnTop() : true, click: (item) => win.setAlwaysOnTop(item.checked, 'floating') },
     { label: '打开调试工具', click: () => win.webContents.openDevTools({ mode: 'detach' }) },
     { type: 'separator' },
@@ -134,6 +142,23 @@ ipcMain.on('drag-start', () => {
   drag = { offsetX: p.x - b.x, offsetY: p.y - b.y };
 });
 ipcMain.on('drag-end', () => { drag = null; });
+function sendTracking(cmd) {
+  if (win) win.webContents.send('tracking-cmd', cmd);
+}
+
+async function startCameraTracking() {
+  // macOS 要先拿到系统级摄像头授权，否则 getUserMedia 直接失败。
+  if (process.platform === 'darwin' && systemPreferences.getMediaAccessStatus('camera') !== 'granted') {
+    const ok = await systemPreferences.askForMediaAccess('camera');
+    if (!ok) {
+      console.log('[main] 摄像头授权被拒绝：到 系统设置 → 隐私与安全性 → 摄像头 里打开');
+      return;
+    }
+  }
+  sendTracking('camera');
+}
+
+ipcMain.on('tracking-state', (_e, on) => { tracking = !!on; buildTrayMenu(); });
 ipcMain.on('scale-by', (_e, factor) => setScale(settings.scale * factor));
 
 app.whenReady().then(() => {
@@ -145,6 +170,10 @@ app.whenReady().then(() => {
   });
   if (process.platform === 'darwin') app.dock.hide();
   loadSettings();
+  // 只放行自己页面的摄像头请求。
+  const isOwn = (wc) => wc && wc.getURL().startsWith('pet://');
+  session.defaultSession.setPermissionRequestHandler((wc, permission, cb) => cb(permission === 'media' && isOwn(wc)));
+  session.defaultSession.setPermissionCheckHandler((wc, permission) => permission === 'media' && isOwn(wc));
   createWindow();
   createTray();
 });

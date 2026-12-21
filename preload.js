@@ -6,4 +6,6 @@ contextBridge.exposeInMainWorld('pet', {
   dragEnd: () => ipcRenderer.send('drag-end'),
   scaleBy: (factor) => ipcRenderer.send('scale-by', factor),
   onCursor: (fn) => ipcRenderer.on('cursor', (_e, p) => fn(p)),
+  onTrackingCmd: (fn) => ipcRenderer.on('tracking-cmd', (_e, cmd) => fn(cmd)),
+  trackingState: (on) => ipcRenderer.send('tracking-state', on),
 });

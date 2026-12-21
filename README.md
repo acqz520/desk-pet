@@ -6,7 +6,7 @@ Live2D 桌宠 MVP：Electron 透明置顶窗口 + PixiJS 6 + pixi-live2d-display
 
 ```bash
 npm install
-npm run setup   # 下载 Cubism Core 运行时和官方示例模型 Hiyori，不进 git
+npm run setup   # 下载 Cubism Core、示例模型 Hiyori、MediaPipe 人脸模型和自测用示例人像，都不进 git
 npm start
 ```
 
@@ -20,6 +20,23 @@ macOS 菜单栏会出现 🐾，可以显示/隐藏、回到右下角、切换�
 - 按住角色拖动；单击触发 `TapBody` 动作和随机台词气泡，点头部会说「别摸头啦！」
 - 调大小：托盘菜单「大小」选小/中/大/特大，或鼠标放在角色上按住 ⌘ 滚轮微调（40%–250%，不超过屏幕高度）；缩放时脚的位置不动，大小重启后保留
 - 限 30fps，降低常驻耗电
+- 面捕：摄像头驱动角色转头、点头、歪头、眨眼、眼珠、张嘴、笑、挑眉，见下节
+
+## 面捕
+
+托盘菜单：
+
+- **摄像头面捕**：第一次会弹 macOS 摄像头授权。开启后保持正脸不动约 1 秒完成校准，校准时的姿势就是零点，之后角色像镜子一样跟你动。
+- **演示面捕**：不开摄像头，拿示例人像在画布上来回歪头，当"假摄像头"喂给识别模型，走的是同一条链路。
+- **重新校准**：换了坐姿或摄像头位置后点一下。
+
+链路：MediaPipe Face Landmarker（478 个关键点，浏览器内 wasm/GPU，单帧约 12–16ms）→ `renderer/tracking/face-mapping.js` 用几何量算头部角度、眼睛开合、视线、嘴型、眉毛 → One Euro 滤波去抖 → 每帧在 `beforeModelUpdate` 覆盖 Live2D 参数。各参数的正方向在文件头注释里，是在 Hiyori 上用网格顶点实测的。
+
+已知局限：
+
+- 只用几何关键点，没用 MediaPipe 的 52 个 blendshape；眼睛、嘴型的灵敏度靠经验系数，换人、换光线可能要调。
+- 转头角度是用鼻尖偏移近似的，大角度（超过 30°）不准。
+- 校准时如果在笑，笑会被当成零点。
 
 ## 换模型
 
@@ -31,6 +48,22 @@ PET_MODEL=models/MyChar/MyChar.model3.json npm start
 ```
 
 点击动作用的是 `TapBody` 组，新模型没有这个组时点击只出气泡。
+
+## 测试
+
+```bash
+npm test   # 关键点 → 参数的单测：方向、镜像、闭眼对应哪只眼、校准
+```
+
+端到端自测（不开摄像头）：浏览器打开 `renderer/index.html`，控制台里
+
+```js
+await __pet.startTracking({ source: 'demo' });
+__pet.demo.state.auto = false; __pet.demo.state.rollDeg = 0;  // 先摆正，稳住后自动校准
+__pet.tracker.recalibrate();
+__pet.demo.state.rollDeg = 15;           // 照片在画面里顺时针歪 15°
+__pet.tracker.stats.lastParams.ParamAngleZ;  // 约 -15：镜像后角色逆时针歪
+```
 
 ## 调试
 
