@@ -51,7 +51,7 @@ test('画面里顺时针歪头 15°：镜像时角色逆时针歪（AngleZ 为�
 test('鼻尖偏向图像右侧（被拍者向自己左边转头）：镜像时角色转向屏幕左边', () => {
   const p = params(face({ [IDX.nose]: [0.54, 0.46] }));
   assert.ok(p.ParamAngleX < -10, `AngleX 应明显为负，实际 ${p.ParamAngleX}`);
-  assert.ok(p.ParamBodyAngleX < 0, '身体跟着转');
+  assert.equal(p.ParamBodyAngleX, 0, '只转头时身体不动（2026-12-21 起头身分离）');
   assert.ok(params(face({ [IDX.nose]: [0.54, 0.46] }), false).ParamAngleX > 10, '不镜像时反过来');
 });
 
@@ -157,4 +157,92 @@ test('换算器：前几帧校准，之后以校准姿势为零点', () => {
   assert.equal(m.update(null, 2000), null, '没检测到脸返回 null');
   m.recalibrate();
   assert.equal(m.calibrating, true);
+});
+
+// ---------- 身体（MediaPipe Pose 33 点）----------
+const { bodyFeatures } = require('../renderer/tracking/face-mapping.js');
+// 人体模板：11/12 = 被拍者左 / 右肩（左肩在图像右侧），13/14 肘，15/16 腕，23/24 髋。
+const POSE = {
+  11: [0.65, 0.80, 0], 12: [0.35, 0.80, 0],
+  13: [0.68, 1.00, 0], 14: [0.32, 1.00, 0],
+  15: [0.69, 1.18, 0], 16: [0.31, 1.18, 0],
+  23: [0.60, 1.25, 0], 24: [0.40, 1.25, 0],
+};
+function pose(overrides = {}) {
+  const lm = Array.from({ length: 33 }, () => ({ x: 0.5, y: 0.5, z: 0, visibility: 0.99 }));
+  for (const [i, [x, y, z]] of Object.entries({ ...POSE, ...overrides })) lm[i] = { x, y, z, visibility: 0.99 };
+  return lm;
+}
+const BODY_BASE = { ...BASE, ...bodyFeatures(pose()) };
+const bparams = (faceLm, poseLm, mirror = true) => toParams(features(faceLm), BODY_BASE, mirror, poseLm ? bodyFeatures(poseLm) : null);
+
+test('只转头、身体不动：头转，身体参数为 0', () => {
+  const p = bparams(face({ [IDX.nose]: [0.54, 0.46] }), pose());
+  assert.ok(p.ParamAngleX < -10, `AngleX=${p.ParamAngleX}`);
+  near(p.ParamBodyAngleX, 0, 1e-6, '身体不应跟着转');
+});
+
+test('没识别到身体时：身体固定为 0，不再跟着头转', () => {
+  const p = bparams(face({ [IDX.nose]: [0.54, 0.46] }), null);
+  assert.ok(p.ParamAngleX < -10);
+  assert.equal(p.ParamBodyAngleX, 0);
+  assert.equal(p.ParamBodyAngleZ, 0);
+  assert.equal(p.ParamArmLA, undefined, '没识别到身体时不接管手臂');
+});
+
+test('整个上半身向自己左边转（左肩往后）：身体转向屏幕左边，头相对身体基本不转', () => {
+  // 左肩（图像右侧）离镜头更远 z 变大、右肩更近；转了约 25°
+  const t = (25 * Math.PI) / 180, half = 0.15;
+  const turned = pose({ 11: [0.5 + half * Math.cos(t), 0.80, half * Math.sin(t)], 12: [0.5 - half * Math.cos(t), 0.80, -half * Math.sin(t)] });
+  const bf = bodyFeatures(turned);
+  near(bf.bodyYaw, 25, 1, 'bodyYaw');
+  // 头和身体一起转：鼻尖偏移对应的头部 yaw 约等于身体
+  const noseX = 0.5 + 0.2 * 0.9 * Math.sin(t); // features 里 yaw = asin(nose.x / 0.9)，模板两眼间距 0.2
+  const p = bparams(face({ [IDX.nose]: [noseX, 0.46] }), turned);
+  assert.ok(p.ParamBodyAngleX < -5, `BodyAngleX=${p.ParamBodyAngleX}`);
+  // 头和身体一起转时，头只剩身体死区（5°）那一点相对转角，远小于只转头时的 30
+  assert.ok(Math.abs(p.ParamAngleX) <= 6.5, `头相对身体应只剩死区那点，实际 ${p.ParamAngleX}`);
+});
+
+test('身体侧倾（画面里右肩更低）：BodyAngleZ 为负（镜像后逆时针），头跟着身体歪时头的相对角度接近 0', () => {
+  const lean = (deg) => { const a = (deg * Math.PI) / 180; return pose({ 11: [0.5 + 0.15 * Math.cos(a), 0.80 + 0.15 * Math.sin(a), 0], 12: [0.5 - 0.15 * Math.cos(a), 0.80 - 0.15 * Math.sin(a), 0] }); };
+  const p = bparams(rotate(face(), 10), lean(10));
+  assert.ok(p.ParamBodyAngleZ < -3.5, `BodyAngleZ=${p.ParamBodyAngleZ}`);
+  assert.ok(Math.abs(p.ParamAngleZ) <= 2.5, `头相对身体只剩侧倾死区（2°）那点，AngleZ=${p.ParamAngleZ}`);
+});
+
+test('抬起被拍者的左臂（图像右侧）：镜像后屏幕左侧那只手臂（ArmRA）张开，另一只不动', () => {
+  const p = bparams(face(), pose({ 13: [0.85, 0.85, 0], 15: [1.0, 0.85, 0] })); // 左臂平举
+  assert.ok(p.ParamArmRA > 7, `ArmRA=${p.ParamArmRA}`);
+  near(p.ParamArmLA, 0, 1, 'ArmLA');
+  const q = bparams(face(), pose({ 13: [0.85, 0.85, 0], 15: [1.0, 0.85, 0] }), false);
+  assert.ok(q.ParamArmLA > 7, '不镜像时反过来');
+});
+
+test('手臂识别不可信（visibility 低）时不接管手臂', () => {
+  const lm = pose();
+  lm[13].visibility = 0.1; lm[15].visibility = 0.1;
+  const p = toParams(features(face()), BODY_BASE, true, bodyFeatures(lm));
+  assert.equal(p.ParamArmRA, undefined);
+  assert.ok(p.ParamArmLA !== undefined, '另一只手照常');
+});
+
+test('身体识别的小幅抖动（转身 3°、侧倾 1.5°）：身体不动，头也不被带偏', () => {
+  const t = (3 * Math.PI) / 180, a = (1.5 * Math.PI) / 180, half = 0.15;
+  const jitter = pose({
+    11: [0.5 + half * Math.cos(t) * Math.cos(a), 0.80 + half * Math.sin(a), half * Math.sin(t)],
+    12: [0.5 - half * Math.cos(t) * Math.cos(a), 0.80 - half * Math.sin(a), -half * Math.sin(t)],
+  });
+  const p = bparams(face(), jitter);
+  assert.equal(p.ParamBodyAngleX, 0, `BodyAngleX=${p.ParamBodyAngleX}`);
+  assert.equal(p.ParamBodyAngleZ, 0, `BodyAngleZ=${p.ParamBodyAngleZ}`);
+  near(p.ParamAngleX, 0, 1e-6, '头不应被身体抖动带偏');
+  near(p.ParamAngleZ, 0, 1e-6, '头不应被身体抖动带偏');
+});
+
+test('有 3D 世界坐标时，转身角度用世界坐标算（比图像深度稳）', () => {
+  const lm = pose({ 11: [0.65, 0.80, 0.3], 12: [0.35, 0.80, -0.3] }); // 图像深度说转了很多
+  const world = Array.from({ length: 33 }, () => ({ x: 0, y: 0, z: 0 }));
+  world[11] = { x: 0.18, y: -0.4, z: 0 }; world[12] = { x: -0.18, y: -0.4, z: 0 }; // 世界坐标说正对镜头
+  near(bodyFeatures(lm, 1, world).bodyYaw, 0, 1e-6, 'bodyYaw 用世界坐标');
 });

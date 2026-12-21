@@ -83,3 +83,11 @@ test('张嘴、笑、挑眉', { skip }, () => {
   const b = P({ brow: 1 });
   assert.ok(b.ParamBrowLY > 0.5 && b.ParamBrowRY > 0.5, `挑眉 ${b.ParamBrowLY} ${b.ParamBrowRY}`);
 });
+
+test('抬头、低头不应被算成笑或撇嘴（2026-12-21 演示里抬头时嘴型是 -0.69）', { skip }, () => {
+  for (const pitch of [16, -16]) {
+    const p = P({ pitch });
+    assert.ok(Math.abs(p.ParamMouthForm) < 0.15, `pitch=${pitch} MouthForm=${p.ParamMouthForm}`);
+  }
+  assert.ok(P({ pitch: 16, smile: 1 }).ParamMouthForm > 0.6, '抬头时笑仍然认得出');
+});

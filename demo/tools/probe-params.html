@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><meta charset="UTF-8"><title>Live2D 参数探测</title></head>
+<body>
+<pre id="out">运行中…</pre>
+<canvas id="l2d" style="display:none"></canvas>
+<script src="../../vendor/live2dcubismcore.min.js"></script>
+<script src="../../node_modules/pixi.js/dist/browser/pixi.min.js"></script>
+<script src="../../node_modules/pixi-live2d-display/dist/cubism4.min.js"></script>
+<script type="module">
+// 固定尺寸、关掉待机动作和自动眨眼，逐个设置参数渲染，拼成一张对比图存到 demo/out/<name>.jpg。
+// 用法：window.probe([['标签', {ParamAngleX: 30}], ...], { name, crop: [x, y, w, h]（0–1，相对画布）, parts })
+const W = 400, H = 600;
+const app = new PIXI.Application({ view: document.getElementById('l2d'), width: W, height: H, resolution: 2, backgroundAlpha: 0, preserveDrawingBuffer: true, autoStart: false });
+app.ticker.stop();
+const model = await PIXI.live2d.Live2DModel.from('../../models/Hiyori/Hiyori.model3.json', { autoInteract: false, autoUpdate: false });
+app.stage.addChild(model);
+const s = (W / model.internalModel.width) * 1.0;
+model.scale.set(s);
+model.x = (W - model.internalModel.width * s) / 2;
+model.y = 0;
+model.internalModel.eyeBlink = undefined;
+model.internalModel.motionManager.stopAllMotions();
+model.internalModel.motionManager.shouldRequestIdleMotion = () => false;
+const core = model.internalModel.coreModel;
+let force = {}, parts = {};
+model.internalModel.on('beforeModelUpdate', () => {
+  for (const [k, v] of Object.entries(force)) core.setParameterValueById(k, v);
+  for (const [k, v] of Object.entries(parts)) core.setPartOpacityById(k, v);
+});
+const BASE = { ParamAngleX: 0, ParamAngleY: 0, ParamAngleZ: 0, ParamBodyAngleX: 0, ParamBodyAngleY: 0, ParamBodyAngleZ: 0, ParamEyeBallX: 0, ParamEyeBallY: 0, ParamEyeLOpen: 1, ParamEyeROpen: 1, ParamMouthOpenY: 0, ParamMouthForm: 0, ParamArmLA: 0, ParamArmRA: 0, ParamArmLB: 0, ParamArmRB: 0 };
+
+window.range = (ids) => Object.fromEntries(ids.map((id) => { const i = core.getParameterIndex(id); return [id, [core.getParameterMinimumValue(i), core.getParameterDefaultValue(i), core.getParameterMaximumValue(i)]]; }));
+window.probe = async (cases, { name = 'probe', crop = [0, 0, 1, 0.6], parts: p = { PartArmA: 1, PartArmB: 0 }, cols = 3, scale = 0.8 } = {}) => {
+  parts = p;
+  const [cx, cy, cw, ch] = [crop[0] * W * 2, crop[1] * H * 2, crop[2] * W * 2, crop[3] * H * 2];
+  const tw = Math.round(cw * scale), th = Math.round(ch * scale);
+  const rows = Math.ceil(cases.length / cols);
+  const out = document.createElement('canvas'); out.width = tw * cols; out.height = th * rows;
+  const o = out.getContext('2d'); o.fillStyle = '#fff'; o.fillRect(0, 0, out.width, out.height);
+  for (let k = 0; k < cases.length; k++) {
+    force = { ...BASE, ...cases[k][1] };
+    for (let i = 0; i < 40; i++) model.update(33); // 让物理（头发）稳定下来
+    app.renderer.render(app.stage);
+    const x = (k % cols) * tw, y = Math.floor(k / cols) * th;
+    o.drawImage(app.view, cx, cy, cw, ch, x, y, tw, th);
+    o.strokeStyle = '#ddd'; o.strokeRect(x, y, tw, th);
+    o.font = 'bold 18px sans-serif'; o.fillStyle = '#d00'; o.fillText(cases[k][0], x + 6, y + 22);
+  }
+  const blob = await new Promise((r) => out.toBlob(r, 'image/jpeg', 0.88));
+  await fetch(`/__save?path=demo/out/${name}.jpg`, { method: 'POST', body: blob });
+  return [out.width, out.height];
+};
+document.getElementById('out').textContent = 'ready';
+window.__ready = true;
+</script>
+</body>
+</html>

@@ -31,14 +31,17 @@
   const dist = (p, q) => Math.hypot(p.x - q.x, p.y - q.y);
 
   // 没校准时用的基线：正脸、自然表情的典型值，取自 MediaPipe 示例人像的实测（2026-12-21）。校准后用用户自己的实测值替换。
-  const DEFAULT_BASELINE = { yaw: 0, roll: 0, pitch: 0.72, earA: 0.23, earB: 0.23, gazeX: 0, gazeY: 0, smile: 0.05, browA: 0.32, browB: 0.32 };
+  const DEFAULT_BASELINE = { yaw: 0, roll: 0, pitch: 0.72, earA: 0.23, earB: 0.23, gazeX: 0, gazeY: 0, smile: 0.05, browA: 0.32, browB: 0.32, bodyYaw: 0, bodyRoll: 0, armL: 10, armR: 10 };
 
   /**
    * 从关键点算出与表情相关的原始几何量（图像坐标系，未镜像）。
    * aspect = 图像宽 / 高，用来把归一化坐标换回等比例。
    */
+  const sub3 = (a, b) => ({ x: a.x - b.x, y: a.y - b.y, z: (a.z || 0) - (b.z || 0) });
+  const mid3 = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, z: ((a.z || 0) + (b.z || 0)) / 2 });
+
   function features(lm, aspect = 1) {
-    const P = (i) => ({ x: lm[i].x * aspect, y: lm[i].y });
+    const P = (i) => ({ x: lm[i].x * aspect, y: lm[i].y, z: (lm[i].z || 0) * aspect }); // z 与 x 同尺度（MediaPipe 约定）
     const eyeCenter = (e) => mid(P(e.outer), P(e.inner));
     const cA = eyeCenter(IDX.eyeA);
     const cB = eyeCenter(IDX.eyeB);
@@ -86,9 +89,17 @@
     const lipTop = F(IDX.lipTop), lipBottom = F(IDX.lipBottom), mA = F(IDX.mouthA), mB = F(IDX.mouthB);
     const mouthW = dist(mA, mB) || 1e-6;
     const mouthOpen = Math.abs(lipBottom.y - lipTop.y) / mouthW;
-    // 嘴角比上唇高多少（y 向下，所以上唇减嘴角），按嘴宽归一化。正值 = 笑。
+    // 嘴角比上唇高多少，按嘴宽归一化。正值 = 笑。
     // 以上唇为参照：张嘴时下唇和中线会往下走，拿中线比会把「啊」误判成笑。
-    const smile = (lipTop.y - mid(mA, mB).y) / mouthW;
+    // 在 3D 里沿"脸的竖直轴"（鼻尖 → 额头，都长在头骨上、不随下巴动）量：上唇比嘴角靠前，
+    // 只看画面里的 y 的话，抬头时上唇被投影得更高，会被当成撇嘴（抬 16° 嘴型 -0.69）。
+    const R = (i) => P(i);
+    const upV = sub3(R(IDX.forehead), R(IDX.nose));
+    const upN = Math.hypot(upV.x, upV.y, upV.z) || 1e-6;
+    const cm = mid3(R(IDX.mouthA), R(IDX.mouthB));
+    const lv = sub3(cm, R(IDX.lipTop));
+    const mouthW3 = Math.hypot(...Object.values(sub3(R(IDX.mouthA), R(IDX.mouthB)))) || 1e-6;
+    const smile = (lv.x * upV.x + lv.y * upV.y + lv.z * upV.z) / upN / mouthW3;
 
     // 眉毛高出眼睛多少，除以额头高度。不能只用两眼间距（转头时间距变窄，眉毛显得变高，被误判成挑眉），
     // 也不能用下巴（张嘴时下巴下移）。
@@ -102,11 +113,64 @@
     };
   }
 
-  /** 原始几何量 + 基线 → Live2D 参数。 */
-  function toParams(f, base = DEFAULT_BASELINE, mirror = true) {
+  // ---------- 身体：MediaPipe Pose Landmarker 的 33 个点 ----------
+  // 11 / 12 = 被拍者的左 / 右肩（左肩在图像右侧），13 / 14 肘，15 / 16 腕。
+  const POSE = { lShoulder: 11, rShoulder: 12, lElbow: 13, rElbow: 14 };
+  const VISIBLE = 0.5;
+  const BODY_DEADZONE = { yaw: 5, roll: 2 };
+
+  /**
+   * 从人体关键点算身体朝向和手臂张开角度（图像坐标系，未镜像）。肩膀不可信时返回 null。
+   *   bodyYaw  度，正 = 左肩离镜头更远 = 被拍者向自己左边转身（和头部 yaw 同一约定）
+   *   bodyRoll 度，正 = 图像右侧的肩更低 = 身体在画面里顺时针歪
+   *   armL / armR 上臂离开躯干的角度（0 = 自然下垂，90 = 平举），该侧不可信时为 null
+   * world 可选：Pose Landmarker 的 worldLandmarks（米，原点在两髋中点）。有它时转身角用它算：
+   * 示例人像静止时，图像深度 z 算出的转身角抖 ±8°（标准差），世界坐标只抖 ±1.9°（2026-12-21 实测）。
+   */
+  function bodyFeatures(lm, aspect = 1, world = null) {
+    if (!lm) return null;
+    const P = (i) => ({ x: lm[i].x * aspect, y: lm[i].y, z: (lm[i].z || 0) * aspect, v: lm[i].visibility ?? 1 });
+    const L = P(POSE.lShoulder), R = P(POSE.rShoulder);
+    if (L.v < VISIBLE || R.v < VISIBLE) return null;
+    const dx = L.x - R.x, dy = L.y - R.y, dz = L.z - R.z;
+    const bodyRoll = Math.atan2(dy, dx);
+    const cos = Math.cos(-bodyRoll), sin = Math.sin(-bodyRoll);
+    // 上臂向量先去掉身体侧倾，再量它离竖直向下有多少度；outward 是远离身体中线的方向。
+    const arm = (S, E, outward) => {
+      if (E.v < VISIBLE) return null;
+      const vx = E.x - S.x, vy = E.y - S.y;
+      const rx = vx * cos - vy * sin, ry = vx * sin + vy * cos;
+      return Math.atan2(rx * outward, ry) * DEG;
+    };
+    let bodyYaw = Math.atan2(dz, Math.hypot(dx, dy)) * DEG;
+    if (world && world[POSE.lShoulder] && world[POSE.rShoulder]) {
+      const WL = world[POSE.lShoulder], WR = world[POSE.rShoulder];
+      bodyYaw = Math.atan2(WL.z - WR.z, Math.hypot(WL.x - WR.x, WL.y - WR.y)) * DEG;
+    }
+    return {
+      bodyYaw,
+      bodyRoll: bodyRoll * DEG,
+      armL: arm(L, P(POSE.lElbow), 1),
+      armR: arm(R, P(POSE.rElbow), -1),
+    };
+  }
+
+  /**
+   * 原始几何量 + 基线 → Live2D 参数。
+   * body 为 bodyFeatures 的结果：有身体时，头用「相对身体」的角度，身体单独驱动；没有时身体固定不动。
+   */
+  function toParams(f, base = DEFAULT_BASELINE, mirror = true, body = null) {
     const dir = mirror ? -1 : 1; // 图像右侧在屏幕上对应的方向
-    const angleX = clamp(dir * (f.yaw - base.yaw) * 1.2, -30, 30);
-    const angleZ = clamp(dir * (f.roll - base.roll), -30, 30);
+    // 身体死区：转身不到 BODY_DEADZONE.yaw、侧倾不到 .roll 都当作没动，只有超出的部分算数。
+    // 从 0 连续起步，识别抖动在死区边缘进出时身体和头都不会跳。
+    const past = (d, limit) => Math.sign(d) * Math.max(0, Math.abs(d) - limit);
+    const bodyYawP = body ? past(body.bodyYaw - base.bodyYaw, BODY_DEADZONE.yaw) : 0;
+    const bodyRollP = body ? past(body.bodyRoll - base.bodyRoll, BODY_DEADZONE.roll) : 0;
+    // Live2D 里头挂在身体下面，ParamAngleX 是头相对身体的转角。所以减掉身体（超出死区部分的）转角。
+    const relYaw = f.yaw - base.yaw - bodyYawP;
+    const relRoll = f.roll - base.roll - bodyRollP;
+    const angleX = clamp(dir * relYaw * 1.2, -30, 30);
+    const angleZ = clamp(dir * relRoll, -30, 30);
     // pitch 比值随低头变大；示例人像上抬头、低头 16° 时变化约 ±0.3，系数把它对到约 ±20°。
     const angleY = clamp(-(f.pitch - base.pitch) * 65, -30, 30);
 
@@ -124,11 +188,27 @@
     // 动漫角色的笑主要靠眼睛和脸颊，只动嘴角那一条线几乎看不出来。所以笑同时带上眯眼和脸红，撇嘴时不带。
     const smileAmt = Math.max(0, mouthForm);
 
+    // 身体：BodyAngle 范围只有 ±10，转身 20° 就到头。没识别到身体时固定为 0（不跟头转、也不跟待机动作晃）。
+    // `+ 0` 把 -0 规整成 0（镜像方向乘出来的负零）
+    const bodyX = clamp((dir * bodyYawP) / 2, -10, 10) + 0;
+    const bodyZ = clamp((dir * bodyRollP) / 2, -10, 10) + 0;
+    // 手臂：上臂比校准时多张开 50° 就到最大。镜像时被拍者的左臂（图像右侧）显示在屏幕左侧 = 角色右臂 ArmRA。
+    const arms = {};
+    if (body) {
+      const armA = (abd, abd0) => clamp(((abd - abd0) / 50) * 10, -3, 10);
+      const [toL, toR] = mirror ? ['ParamArmRA', 'ParamArmLA'] : ['ParamArmLA', 'ParamArmRA'];
+      if (body.armL != null) arms[toL] = armA(body.armL, base.armL);
+      if (body.armR != null) arms[toR] = armA(body.armR, base.armR);
+    }
+
     return {
       ParamAngleX: angleX,
       ParamAngleY: angleY,
       ParamAngleZ: angleZ,
-      ParamBodyAngleX: angleX / 3,
+      ParamBodyAngleX: bodyX,
+      ParamBodyAngleZ: bodyZ,
+      ParamBodyAngleY: 0, // 前后倾暂不识别，固定住，免得待机动作带着身体晃
+      ...arms,
       // 笑的时候眼睛跟着眯（配合 EyeSmile 成「笑眼」）
       ParamEyeLOpen: screenRight.open * (1 - 0.4 * smileAmt),
       ParamEyeROpen: screenLeft.open * (1 - 0.4 * smileAmt),
@@ -167,7 +247,9 @@
   // 每个参数的平滑强度：角度变化大要跟手；眼睛嘴巴要快，否则眨眼会被抹平。
   const FILTER_OPTS = {
     ParamAngleX: { minCutoff: 1.2, beta: 0.02 }, ParamAngleY: { minCutoff: 1.2, beta: 0.02 }, ParamAngleZ: { minCutoff: 1.2, beta: 0.02 },
-    ParamBodyAngleX: { minCutoff: 1, beta: 0.02 },
+    // 身体动得慢，平滑多一点
+    ParamBodyAngleX: { minCutoff: 0.6, beta: 0.02 }, ParamBodyAngleZ: { minCutoff: 0.6, beta: 0.02 },
+    ParamArmLA: { minCutoff: 1.5, beta: 0.05 }, ParamArmRA: { minCutoff: 1.5, beta: 0.05 },
     ParamEyeLOpen: { minCutoff: 4, beta: 0.5 }, ParamEyeROpen: { minCutoff: 4, beta: 0.5 },
     ParamMouthOpenY: { minCutoff: 3, beta: 0.5 },
   };
@@ -190,6 +272,7 @@
     let calib = [];
     let calibrating = calibrationFrames > 0;
     let filters = {};
+    let bodyFilters = {};
 
     function finishCalibration() {
       const keys = Object.keys(DEFAULT_BASELINE);
@@ -203,26 +286,39 @@
       set mirror(v) { mirror = !!v; },
       get baseline() { return { ...baseline }; },
       get calibrating() { return calibrating; },
-      recalibrate() { calibrating = calibrationFrames > 0; calib = []; filters = {}; },
-      /** 返回 { params, features }；没检测到脸时传 null，返回 null。 */
-      update(landmarks, tMs, aspect = 1) {
+      recalibrate() { calibrating = calibrationFrames > 0; calib = []; filters = {}; bodyFilters = {}; },
+      /**
+       * 返回 { params, features, body }；没检测到脸时传 null，返回 null。
+       * poseLandmarks 可选（MediaPipe Pose 33 点）；poseAspect 默认同 aspect。
+       */
+      update(landmarks, tMs, aspect = 1, poseLandmarks = null, poseAspect = aspect, poseWorld = null) {
         if (!landmarks) return null;
         const f = features(landmarks, aspect);
+        const body = bodyFeatures(poseLandmarks, poseAspect, poseWorld);
+        if (body) {
+          // 身体原始角度先平滑再进死区：转身角识别噪声大（世界坐标下仍有 ±2°），不先压一下会频繁穿过死区边缘。
+          for (const k of ['bodyYaw', 'bodyRoll']) {
+            if (!bodyFilters[k]) bodyFilters[k] = new OneEuro({ minCutoff: 0.5, beta: 0.02 });
+            body[k] = bodyFilters[k].filter(body[k], tMs);
+          }
+        }
         if (calibrating) {
-          calib.push(f);
+          // 没识别到身体（或某只手臂）时，这一帧的身体基线沿用当前值
+          calib.push({ ...f, bodyYaw: body ? body.bodyYaw : baseline.bodyYaw, bodyRoll: body ? body.bodyRoll : baseline.bodyRoll,
+            armL: body && body.armL != null ? body.armL : baseline.armL, armR: body && body.armR != null ? body.armR : baseline.armR });
           if (calib.length > calibrationFrames) calib.shift();
           if (calib.length === calibrationFrames && isStill(calib)) finishCalibration();
         }
-        const raw = toParams(f, baseline, mirror);
+        const raw = toParams(f, baseline, mirror, body);
         const params = {};
         for (const [k, v] of Object.entries(raw)) {
           if (!filters[k]) filters[k] = new OneEuro(FILTER_OPTS[k]);
           params[k] = filters[k].filter(v, tMs);
         }
-        return { params, features: f };
+        return { params, features: f, body };
       },
     };
   }
 
-  return { IDX, DEFAULT_BASELINE, features, toParams, OneEuro, createFaceMapper };
+  return { IDX, POSE, DEFAULT_BASELINE, features, bodyFeatures, toParams, OneEuro, createFaceMapper };
 });

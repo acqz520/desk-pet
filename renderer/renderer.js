@@ -120,6 +120,11 @@
   model.internalModel.on('beforeModelUpdate', () => {
     if (!faceParams) return;
     for (const [id, v] of Object.entries(faceParams)) core.setParameterValueById(id, v);
+    // 识别到手臂时固定用 A 套手臂（自然下垂、ArmLA/RA 控制张开），不让待机动作切到双手合在胸前的 B 套。
+    if ('ParamArmLA' in faceParams || 'ParamArmRA' in faceParams) {
+      core.setPartOpacityById('PartArmA', 1);
+      core.setPartOpacityById('PartArmB', 0);
+    }
   });
 
   async function startTracking({ source = 'camera', calibrationFrames = 20 } = {}) {
