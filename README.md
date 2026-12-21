@@ -65,6 +65,23 @@ __pet.demo.state.rollDeg = 15;           // 照片在画面里顺时针歪 15°
 __pet.tracker.stats.lastParams.ParamAngleZ;  // 约 -15：镜像后角色逆时针歪
 ```
 
+## 面捕对比演示
+
+左边是"你"（用真实人脸的 478 个关键点重建的面部，按自拍镜像显示），右边是 Live2D 角色，按脚本依次演示 13 个动作：校准、左右转头、抬头低头、歪头、眨眼、眨单眼、眼珠左右看、张嘴说话、微笑、挑眉、组合。
+
+```bash
+npm run demo   # 起本地服务器（127.0.0.1:5179）
+```
+
+- 实时播放：打开 http://127.0.0.1:5179/demo/index.html ，点画面从头播放
+- 录视频：打开 `demo/index.html?record=1`，逐帧写到 `demo/out/frames/`，录完合成：
+
+```bash
+ffmpeg -framerate 30 -i demo/out/frames/%05d.jpg -c:v libx264 -pix_fmt yuv420p -crf 20 -movflags +faststart demo/out/face-tracking-demo.mp4
+```
+
+说明：左边的人脸是 `demo/face-rig.js` 在底模（`demo/base-face.json`，从 MediaPipe 示例人像提取的几何坐标，不含照片）上合成的动作，不是摄像头实拍；从关键点到角色参数的换算和桌宠用的是同一份代码。底模用 `demo/tools/extract-base.html` 重新提取。
+
 ## 调试
 
 `npm start` 的终端里能看到渲染层日志（`[renderer] ...`）。也可以不起 Electron，直接用静态服务器在浏览器里打开 `renderer/index.html` 调渲染和交互。

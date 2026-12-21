@@ -31,7 +31,7 @@
   const dist = (p, q) => Math.hypot(p.x - q.x, p.y - q.y);
 
   // 没校准时用的基线：正脸、自然表情的典型值，取自 MediaPipe 示例人像的实测（2026-12-21）。校准后用用户自己的实测值替换。
-  const DEFAULT_BASELINE = { yaw: 0, roll: 0, pitch: 1.55, earA: 0.23, earB: 0.23, gazeX: 0, gazeY: 0, smile: 0.05, browA: 0.3, browB: 0.3 };
+  const DEFAULT_BASELINE = { yaw: 0, roll: 0, pitch: 1.55, earA: 0.23, earB: 0.23, gazeX: 0, gazeY: 0, smile: 0.05, browA: 0.16, browB: 0.16 };
 
   /**
    * 从关键点算出与表情相关的原始几何量（图像坐标系，未镜像）。
@@ -87,7 +87,8 @@
     // 嘴角比嘴唇中线高多少（y 向下，所以中线减嘴角）。正值 = 笑。
     const smile = (mid(lipTop, lipBottom).y - mid(mA, mB).y) / mouthW;
 
-    const browH = (b, e) => mid(e.top, e.bottom).y - F(b).y; // 眉毛高出眼睛多少
+    // 眉毛高出眼睛多少，除以脸高（两眼中点到下巴）。不能只用两眼间距：转头时间距在画面里变窄，眉毛会显得变高，被误判成挑眉。
+    const browH = (b, e) => (mid(e.top, e.bottom).y - F(b).y) / Math.max(chin.y, 1e-6);
 
     return {
       yaw, roll: roll * DEG, pitch,
@@ -127,8 +128,8 @@
       // 唇缝不到嘴宽 10% 算闭嘴（自然放松时双唇常微微分开），到 45% 算张到最大。
       ParamMouthOpenY: clamp((f.mouthOpen - 0.1) / 0.35, 0, 1),
       ParamMouthForm: clamp((f.smile - base.smile) * 8, -1, 1),
-      ParamBrowLY: clamp(screenRight.brow * 6, -1, 1),
-      ParamBrowRY: clamp(screenLeft.brow * 6, -1, 1),
+      ParamBrowLY: clamp(screenRight.brow * 8, -1, 1),
+      ParamBrowRY: clamp(screenLeft.brow * 8, -1, 1),
     };
   }
 

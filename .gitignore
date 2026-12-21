@@ -3,3 +3,4 @@ vendor/
 models/
 .DS_Store
 test/fixtures/
+demo/out/

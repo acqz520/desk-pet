@@ -6,7 +6,8 @@
   "scripts": {
     "start": "electron .",
     "setup": "./scripts/fetch-assets.sh",
-    "test": "node --test test/"
+    "test": "node --test test/",
+    "demo": "node scripts/dev-server.mjs 5179"
   },
   "keywords": [],
   "author": "",

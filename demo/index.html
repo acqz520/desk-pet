@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>desk-pet 面捕演示</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #f5f4f1; }
+    body { display: grid; place-items: center; }
+    #view { width: min(100vw, 177.78vh); height: auto; aspect-ratio: 16 / 9; display: block; cursor: pointer; }
+    #l2d { position: absolute; left: -9999px; top: 0; }
+  </style>
+</head>
+<body>
+  <!-- 整个画面都画在这一个 canvas 上：看到的就是录下来的 -->
+  <canvas id="view" width="1920" height="1080" title="点击从头播放"></canvas>
+  <canvas id="l2d"></canvas>
+  <script src="../vendor/live2dcubismcore.min.js"></script>
+  <script src="../node_modules/pixi.js/dist/browser/pixi.min.js"></script>
+  <script src="../node_modules/pixi-live2d-display/dist/cubism4.min.js"></script>
+  <script src="../renderer/tracking/face-mapping.js"></script>
+  <script src="face-rig.js"></script>
+  <script type="module" src="demo.js"></script>
+</body>
+</html>

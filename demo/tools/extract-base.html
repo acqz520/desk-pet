@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><meta charset="UTF-8"><title>提取底模关键点</title></head>
+<body>
+<pre id="out">运行中…</pre>
+<script type="module">
+// 用 MediaPipe 检测示例人像的 478 个关键点，存成 demo/base-face.json，作为演示动画的底模。
+// 只保存几何坐标，不保存照片。需要 dev-server（有 /__save 接口）。
+import { FilesetResolver, FaceLandmarker } from '../../node_modules/@mediapipe/tasks-vision/vision_bundle.mjs';
+const out = document.getElementById('out');
+try {
+  const fileset = await FilesetResolver.forVisionTasks('../../node_modules/@mediapipe/tasks-vision/wasm');
+  const lmk = await FaceLandmarker.createFromOptions(fileset, {
+    baseOptions: { modelAssetPath: '../../vendor/face_landmarker.task', delegate: 'CPU' },
+    runningMode: 'IMAGE', numFaces: 1,
+  });
+  const img = new Image();
+  img.src = '../../test/fixtures/portrait.jpg';
+  await img.decode();
+  const res = lmk.detect(img);
+  const lm = res.faceLandmarks[0];
+  if (!lm) throw new Error('没检测到脸');
+  const r = (v) => Math.round(v * 1e5) / 1e5;
+  const data = { source: 'MediaPipe 示例人像 portrait.jpg', width: img.naturalWidth, height: img.naturalHeight, landmarks: lm.map((p) => [r(p.x), r(p.y), r(p.z)]) };
+  const resp = await fetch('/__save?path=demo/base-face.json', { method: 'POST', body: JSON.stringify(data) });
+  out.textContent = `ok: ${lm.length} 个点，保存 ${resp.status}`;
+  window.__done = { ok: true, n: lm.length };
+} catch (err) {
+  out.textContent = '失败：' + err;
+  window.__done = { ok: false, err: String(err) };
+}
+</script>
+</body>
+</html>
