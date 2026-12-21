@@ -88,6 +88,17 @@
     onTap(e.clientX, e.clientY);
   });
 
+  // ⌘/Ctrl + 滚轮在角色身上缩放；不按修饰键的滚轮不拦，免得误触。
+  let wheelAcc = 0;
+  window.addEventListener('wheel', (e) => {
+    if (!(e.metaKey || e.ctrlKey) || !pet) return;
+    e.preventDefault();
+    wheelAcc += e.deltaY;
+    if (Math.abs(wheelAcc) < 40) return;
+    pet.scaleBy(wheelAcc < 0 ? 1.1 : 1 / 1.1);
+    wheelAcc = 0;
+  }, { passive: false });
+
   function onTap(x, y) {
     const relY = (y - model.y) / (model.height || 1);
     if (relY < 0.25) {

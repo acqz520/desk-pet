@@ -1,11 +1,16 @@
-// 桌宠主进程：透明置顶窗口、拖动、全局鼠标坐标、托盘菜单。
+// 桌宠主进程：透明置顶窗口、拖动、缩放、全局鼠标坐标、托盘菜单。
 const { app, BrowserWindow, ipcMain, screen, Tray, Menu, nativeImage, protocol, net } = require('electron');
 const path = require('node:path');
+const fs = require('node:fs');
 const { pathToFileURL } = require('node:url');
 
 const ROOT = __dirname;
-const WIN_W = 360;
-const WIN_H = 480;
+// 缩放为 1 时的窗口大小；实际大小 = 基准 × scale。
+const BASE_W = 360;
+const BASE_H = 480;
+const MIN_SCALE = 0.4;
+const MAX_SCALE = 2.5;
+const SIZE_PRESETS = [['小', 0.6], ['中', 1], ['大', 1.5], ['特大', 2]];
 // 模型可用环境变量换：PET_MODEL=models/xxx/xxx.model3.json npm start
 const MODEL = process.env.PET_MODEL || 'models/Hiyori/Hiyori.model3.json';
 
@@ -19,15 +24,48 @@ let tray;
 let cursorTimer;
 let drag = null; // { offsetX, offsetY }
 
+// 用户设置（目前只有缩放），存在 userData/settings.json，重启后保留。
+const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
+let settings = { scale: 1 };
+function loadSettings() {
+  try { settings = { ...settings, ...JSON.parse(fs.readFileSync(settingsFile(), 'utf8')) }; } catch { /* 第一次启动没有文件 */ }
+}
+function saveSettings() {
+  fs.mkdirSync(path.dirname(settingsFile()), { recursive: true });
+  fs.writeFileSync(settingsFile(), JSON.stringify(settings, null, 2));
+}
+const winSize = (scale = settings.scale) => ({ width: Math.round(BASE_W * scale), height: Math.round(BASE_H * scale) });
+
 function defaultPosition() {
   const { workArea } = screen.getPrimaryDisplay();
-  return { x: workArea.x + workArea.width - WIN_W - 24, y: workArea.y + workArea.height - WIN_H };
+  const { width, height } = winSize();
+  return { x: workArea.x + workArea.width - width - 24, y: workArea.y + workArea.height - height };
+}
+
+// 缩放时以底边中点为锚，角色的脚站在原地不动。
+function setScale(scale) {
+  if (!win) return;
+  // 上限还要受屏幕高度约束，否则窗口比屏幕高会被系统挤歪。
+  const display = screen.getDisplayMatching(win.getBounds());
+  const max = Math.min(MAX_SCALE, display.workArea.height / BASE_H);
+  scale = Math.min(max, Math.max(MIN_SCALE, Math.round(scale * 100) / 100));
+  if (scale === settings.scale) return;
+  const b = win.getBounds();
+  const { width, height } = winSize(scale);
+  const wa = display.workArea;
+  // 锚点算出来的位置超出屏幕时推回屏幕内。
+  const x = Math.min(wa.x + wa.width - width, Math.max(wa.x, Math.round(b.x + b.width / 2 - width / 2)));
+  const y = Math.min(wa.y + wa.height - height, Math.max(wa.y, b.y + b.height - height));
+  win.setBounds({ x, y, width, height });
+  settings.scale = scale;
+  saveSettings();
+  buildTrayMenu();
 }
 
 function createWindow() {
   const { x, y } = defaultPosition();
   win = new BrowserWindow({
-    x, y, width: WIN_W, height: WIN_H,
+    x, y, ...winSize(),
     transparent: true,
     frame: false,
     hasShadow: false,
@@ -65,15 +103,24 @@ function createWindow() {
 function createTray() {
   tray = new Tray(nativeImage.createEmpty());
   if (process.platform === 'darwin') tray.setTitle('🐾');
+  tray.setToolTip('desk-pet');
+  buildTrayMenu();
+}
+
+function buildTrayMenu() {
+  if (!tray) return;
+  const sizeItems = SIZE_PRESETS.map(([label, scale]) => ({
+    label, type: 'radio', checked: settings.scale === scale, click: () => setScale(scale),
+  }));
   const menu = Menu.buildFromTemplate([
     { label: '显示 / 隐藏', click: () => (win.isVisible() ? win.hide() : win.show()) },
+    { label: `大小（${Math.round(settings.scale * 100)}%，按住 ⌘ 在角色上滚轮可微调）`, submenu: sizeItems },
     { label: '回到右下角', click: () => { const p = defaultPosition(); win.setPosition(p.x, p.y); } },
-    { label: '始终置顶', type: 'checkbox', checked: true, click: (item) => win.setAlwaysOnTop(item.checked, 'floating') },
+    { label: '始终置顶', type: 'checkbox', checked: win ? win.isAlwaysOnTop() : true, click: (item) => win.setAlwaysOnTop(item.checked, 'floating') },
     { label: '打开调试工具', click: () => win.webContents.openDevTools({ mode: 'detach' }) },
     { type: 'separator' },
     { label: '退出', role: 'quit' },
   ]);
-  tray.setToolTip('desk-pet');
   tray.setContextMenu(menu);
 }
 
@@ -87,6 +134,7 @@ ipcMain.on('drag-start', () => {
   drag = { offsetX: p.x - b.x, offsetY: p.y - b.y };
 });
 ipcMain.on('drag-end', () => { drag = null; });
+ipcMain.on('scale-by', (_e, factor) => setScale(settings.scale * factor));
 
 app.whenReady().then(() => {
   protocol.handle('pet', (req) => {
@@ -96,6 +144,7 @@ app.whenReady().then(() => {
     return net.fetch(pathToFileURL(file).toString());
   });
   if (process.platform === 'darwin') app.dock.hide();
+  loadSettings();
   createWindow();
   createTray();
 });
