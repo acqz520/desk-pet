@@ -17,7 +17,7 @@
 
   // 关键点编号。A = 图像左侧（被拍者的右边），B = 图像右侧（被拍者的左边）。
   const IDX = {
-    nose: 1, chin: 152,
+    nose: 1, chin: 152, forehead: 10,
     eyeA: { outer: 33, inner: 133, top: 159, bottom: 145 },
     eyeB: { outer: 263, inner: 362, top: 386, bottom: 374 },
     browA: 105, browB: 334,
@@ -31,7 +31,7 @@
   const dist = (p, q) => Math.hypot(p.x - q.x, p.y - q.y);
 
   // 没校准时用的基线：正脸、自然表情的典型值，取自 MediaPipe 示例人像的实测（2026-12-21）。校准后用用户自己的实测值替换。
-  const DEFAULT_BASELINE = { yaw: 0, roll: 0, pitch: 1.55, earA: 0.23, earB: 0.23, gazeX: 0, gazeY: 0, smile: 0.05, browA: 0.16, browB: 0.16 };
+  const DEFAULT_BASELINE = { yaw: 0, roll: 0, pitch: 0.72, earA: 0.23, earB: 0.23, gazeX: 0, gazeY: 0, smile: 0.05, browA: 0.32, browB: 0.32 };
 
   /**
    * 从关键点算出与表情相关的原始几何量（图像坐标系，未镜像）。
@@ -63,8 +63,10 @@
 
     // yaw：鼻尖相对两眼中点的水平偏移。正值 = 鼻尖偏向图像右侧。
     const yaw = Math.asin(clamp(nose.x / 0.9, -1, 1)) * DEG;
-    // pitch：鼻尖到下巴的竖直比例，低头时鼻尖在画面里往下巴靠，这个值变小。
-    const pitch = chin.y > 1e-6 ? chin.y / Math.max(nose.y, 1e-6) / 2 : DEFAULT_BASELINE.pitch;
+    // pitch：鼻尖低于两眼的距离 ÷ 额头高出两眼的距离。低头时鼻尖在画面里往下走、额头被压扁，这个值变大。
+    // 不用下巴当参照：张嘴时下巴会下移，会被误判成抬头。
+    const upper = Math.max(-F(IDX.forehead).y, 1e-6);
+    const pitch = nose.y / upper;
 
     // 视线：虹膜中心在眼眶里的相对位置，两只眼取平均。正 x = 看向图像右侧，正 y = 看下。
     let gazeX = 0, gazeY = 0, n = 0;
@@ -84,11 +86,13 @@
     const lipTop = F(IDX.lipTop), lipBottom = F(IDX.lipBottom), mA = F(IDX.mouthA), mB = F(IDX.mouthB);
     const mouthW = dist(mA, mB) || 1e-6;
     const mouthOpen = Math.abs(lipBottom.y - lipTop.y) / mouthW;
-    // 嘴角比嘴唇中线高多少（y 向下，所以中线减嘴角）。正值 = 笑。
-    const smile = (mid(lipTop, lipBottom).y - mid(mA, mB).y) / mouthW;
+    // 嘴角比上唇高多少（y 向下，所以上唇减嘴角），按嘴宽归一化。正值 = 笑。
+    // 以上唇为参照：张嘴时下唇和中线会往下走，拿中线比会把「啊」误判成笑。
+    const smile = (lipTop.y - mid(mA, mB).y) / mouthW;
 
-    // 眉毛高出眼睛多少，除以脸高（两眼中点到下巴）。不能只用两眼间距：转头时间距在画面里变窄，眉毛会显得变高，被误判成挑眉。
-    const browH = (b, e) => (mid(e.top, e.bottom).y - F(b).y) / Math.max(chin.y, 1e-6);
+    // 眉毛高出眼睛多少，除以额头高度。不能只用两眼间距（转头时间距变窄，眉毛显得变高，被误判成挑眉），
+    // 也不能用下巴（张嘴时下巴下移）。
+    const browH = (b, e) => (mid(e.top, e.bottom).y - F(b).y) / upper;
 
     return {
       yaw, roll: roll * DEG, pitch,
@@ -103,8 +107,8 @@
     const dir = mirror ? -1 : 1; // 图像右侧在屏幕上对应的方向
     const angleX = clamp(dir * (f.yaw - base.yaw) * 1.2, -30, 30);
     const angleZ = clamp(dir * (f.roll - base.roll), -30, 30);
-    // pitch 比值随低头变小；系数是在示例图上把 ±20° 左右的变化对到 ±30。
-    const angleY = clamp((f.pitch - base.pitch) * 120, -30, 30);
+    // pitch 比值随低头变大；示例人像上抬头、低头 16° 时变化约 ±0.3，系数把它对到约 ±20°。
+    const angleY = clamp(-(f.pitch - base.pitch) * 65, -30, 30);
 
     const eyeOpen = (ear, ear0) => clamp((ear - ear0 * 0.45) / (ear0 * 0.4), 0, 1);
     let openA = eyeOpen(f.earA, base.earA);
@@ -116,20 +120,28 @@
     const screenRight = mirror ? { open: openA, brow: f.browA - base.browA } : { open: openB, brow: f.browB - base.browB };
     const screenLeft = mirror ? { open: openB, brow: f.browB - base.browB } : { open: openA, brow: f.browA - base.browA };
 
+    const mouthForm = clamp((f.smile - base.smile) * 8, -1, 1);
+    // 动漫角色的笑主要靠眼睛和脸颊，只动嘴角那一条线几乎看不出来。所以笑同时带上眯眼和脸红，撇嘴时不带。
+    const smileAmt = Math.max(0, mouthForm);
+
     return {
       ParamAngleX: angleX,
       ParamAngleY: angleY,
       ParamAngleZ: angleZ,
       ParamBodyAngleX: angleX / 3,
-      ParamEyeLOpen: screenRight.open,
-      ParamEyeROpen: screenLeft.open,
+      // 笑的时候眼睛跟着眯（配合 EyeSmile 成「笑眼」）
+      ParamEyeLOpen: screenRight.open * (1 - 0.4 * smileAmt),
+      ParamEyeROpen: screenLeft.open * (1 - 0.4 * smileAmt),
       ParamEyeBallX: clamp(dir * (f.gazeX - base.gazeX) * 4, -1, 1),
       ParamEyeBallY: clamp(-(f.gazeY - base.gazeY) * 6, -1, 1),
-      // 唇缝不到嘴宽 10% 算闭嘴（自然放松时双唇常微微分开），到 45% 算张到最大。
-      ParamMouthOpenY: clamp((f.mouthOpen - 0.1) / 0.35, 0, 1),
-      ParamMouthForm: clamp((f.smile - base.smile) * 8, -1, 1),
-      ParamBrowLY: clamp(screenRight.brow * 8, -1, 1),
-      ParamBrowRY: clamp(screenLeft.brow * 8, -1, 1),
+      // 唇缝不到嘴宽 10% 算闭嘴（自然放松时双唇常微微分开），到 35% 算张到最大（说话时很少张得更大）。
+      ParamMouthOpenY: clamp((f.mouthOpen - 0.1) / 0.25, 0, 1),
+      ParamMouthForm: mouthForm,
+      ParamEyeLSmile: smileAmt * 0.8,
+      ParamEyeRSmile: smileAmt * 0.8,
+      ParamCheek: smileAmt,
+      ParamBrowLY: clamp(screenRight.brow * 5, -1, 1),
+      ParamBrowRY: clamp(screenLeft.brow * 5, -1, 1),
     };
   }
 

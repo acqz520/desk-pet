@@ -36,6 +36,24 @@ test('转头时眼睛盯着镜头：不应被算成眼珠看向一边，也不�
   }
 });
 
+test('张嘴、大笑时下巴下移：不应被算成抬头，也不应影响眉毛', { skip }, () => {
+  for (const opts of [{ jaw: 1 }, { jaw: 0.75, smile: 1 }]) {
+    const p = P(opts);
+    assert.ok(Math.abs(p.ParamAngleY) < 3, `${JSON.stringify(opts)} AngleY=${p.ParamAngleY}`);
+    assert.ok(Math.abs(p.ParamBrowLY) < 0.15, `${JSON.stringify(opts)} BrowLY=${p.ParamBrowLY}`);
+  }
+  // 单纯张嘴「啊」不是笑
+  const ah = P({ jaw: 1 });
+  assert.ok(Math.abs(ah.ParamMouthForm) < 0.2, `张嘴 MouthForm=${ah.ParamMouthForm}`);
+  assert.ok(ah.ParamEyeLSmile < 0.15, `张嘴 EyeLSmile=${ah.ParamEyeLSmile}`);
+});
+
+test('笑的时候眼睛跟着眯一点（笑眼），不笑时全开', { skip }, () => {
+  const p = P({ smile: 1 });
+  assert.ok(p.ParamEyeLOpen < 0.85 && p.ParamEyeLOpen > 0.3, `笑 EyeLOpen=${p.ParamEyeLOpen}`);
+  assert.equal(P({}).ParamEyeLOpen, 1);
+});
+
 test('抬头为正，低头为负', { skip }, () => {
   assert.ok(P({ pitch: 18 }).ParamAngleY > 8, `抬头 ${P({ pitch: 18 }).ParamAngleY}`);
   assert.ok(P({ pitch: -18 }).ParamAngleY < -8, `低头 ${P({ pitch: -18 }).ParamAngleY}`);

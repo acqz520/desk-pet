@@ -29,12 +29,14 @@ const ACTIONS = [
   { name: '抬头', hint: '鼻尖相对两眼和下巴的位置变化 → ParamAngleY', dur: 2.2, pose: (t, d) => ({ pitch: 16 * env(t, d) }) },
   { name: '低头', hint: '低头时 AngleY 变负，头发物理跟着晃', dur: 2.2, pose: (t, d) => ({ pitch: -16 * env(t, d) }) },
   { name: '左右歪头', hint: '两眼连线的倾角 → ParamAngleZ', dur: 3.2, pose: (t, d) => ({ roll: 16 * Math.sin((t / 2.6) * Math.PI * 2) * env(t, d) }) },
-  { name: '眨眼', hint: '上下眼睑距离 ÷ 眼宽，低于阈值就是闭眼', dur: 2.4, pose: (t) => { const b = Math.max(pulse(t, 0.7, 0.16), pulse(t, 1.6, 0.16)); return { blinkA: b, blinkB: b }; } },
-  { name: '眨单眼', hint: '两眼分开算，差得多就不取平均 → 角色 wink', dur: 2.4, pose: (t, d) => ({ blinkA: env(t - 0.4, d - 0.9, 0.18) }) },
-  { name: '眼珠左右看', hint: '虹膜在眼眶里的相对位置 → ParamEyeBallX', dur: 3.2, pose: (t, d) => ({ gazeX: Math.sin((t / 2.4) * Math.PI * 2) * env(t, d) }) },
-  { name: '张嘴说话', hint: '唇缝高度 ÷ 嘴宽 → ParamMouthOpenY', dur: 3.2, pose: (t, d) => ({ jaw: talk(t) * env(t, d, 0.3) }) },
-  { name: '微笑', hint: '嘴角比唇线高出多少 → ParamMouthForm', dur: 2.4, pose: (t, d) => ({ smile: env(t, d) }) },
-  { name: '挑眉', hint: '眉毛到眼睛的距离 → ParamBrowLY / BrowRY', dur: 2.4, pose: (t, d) => ({ brow: env(t, d) }) },
+  { name: '眨眼', close: true, hint: '上下眼睑距离 ÷ 眼宽，低于阈值就是闭眼', dur: 2.4, pose: (t) => { const b = Math.max(pulse(t, 0.7, 0.16), pulse(t, 1.6, 0.16)); return { blinkA: b, blinkB: b }; } },
+  { name: '眨单眼', close: true, hint: '两眼分开算，差得多就不取平均 → 角色 wink', dur: 2.4, pose: (t, d) => ({ blinkA: env(t - 0.4, d - 0.9, 0.18) }) },
+  { name: '眼珠左右看', close: true, hint: '虹膜在眼眶里的相对位置 → ParamEyeBallX', dur: 3.2, pose: (t, d) => ({ gazeX: Math.sin((t / 2.4) * Math.PI * 2) * env(t, d) }) },
+  { name: '张嘴说话', close: true, hint: '先张大「啊」，再说话：唇缝高度 ÷ 嘴宽 → ParamMouthOpenY', dur: 4.2,
+    pose: (t, d) => ({ jaw: t < 1.6 ? env(t, 1.6, 0.3) : talk(t) * env(t - 1.6, d - 1.6, 0.3) }) },
+  { name: '微笑', close: true, hint: '嘴角上扬 → 嘴型 + 眯眼 + 脸红一起动', dur: 2.6, pose: (t, d) => ({ smile: env(t, d) }) },
+  { name: '开口大笑', close: true, hint: '笑 + 张嘴：嘴型变成大大的笑口', dur: 2.6, pose: (t, d) => ({ smile: env(t, d), jaw: 0.75 * env(t, d) }) },
+  { name: '挑眉', close: true, hint: '眉毛到眼睛的距离 → ParamBrowLY / BrowRY', dur: 2.4, pose: (t, d) => ({ brow: env(t, d) }) },
   { name: '组合：边转头边说话', hint: '所有通道同时工作，One Euro 滤波去抖', dur: 4.6, pose: (t, d) => {
     const e = env(t, d);
     const b = Math.max(pulse(t, 1.3, 0.14), pulse(t, 3.4, 0.14));
@@ -56,6 +58,7 @@ const BARS = [
   { id: 'ParamEyeBallX', label: '眼珠', range: [-1, 1], color: C.purple },
   { id: 'ParamMouthOpenY', label: '张嘴', range: [0, 1], color: C.orange },
   { id: 'ParamMouthForm', label: '嘴型（笑）', range: [-1, 1], color: C.orange },
+  { id: 'ParamEyeLSmile', label: '眯眼（笑）', range: [0, 1], color: C.orange },
   { id: 'ParamBrowLY', label: '眉毛', range: [-1, 1], color: C.coral },
 ];
 
@@ -66,7 +69,10 @@ const TESS = FaceLandmarker.FACE_LANDMARKS_TESSELATION;
 let mapper = FaceMapping.createFaceMapper({ mirror: true, calibrationFrames: 20 });
 
 const L2D_W = 380, L2D_H = 470;
-const ZOOM = (() => { const z = new URLSearchParams(location.search).get('zoom'); const [zs, zy] = (z || '2.6,0.06').split(',').map(Number); return { s: zs, y: zy }; })();
+// 镜头：s = 相对"宽度撑满"的放大倍数，y = 上边裁掉模型高度的比例。头肩景用于转头，脸部特写用于眼睛和嘴。
+const CAM = { wide: { s: 2.6, y: 0.06 }, close: { s: 5.2, y: 0.13 } };
+{ const z = new URLSearchParams(location.search).get('close'); if (z) { const [zs, zy] = z.split(',').map(Number); CAM.close = { s: zs, y: zy }; } }
+const cam = { ...CAM.wide };
 const app = new PIXI.Application({
   view: document.getElementById('l2d'), width: L2D_W, height: L2D_H, resolution: 2.4,
   backgroundAlpha: 0, antialias: true, preserveDrawingBuffer: true, autoStart: false,
@@ -76,10 +82,13 @@ const model = await PIXI.live2d.Live2DModel.from('../models/Hiyori/Hiyori.model3
 app.stage.addChild(model);
 {
   // 镜头拉到头肩，表情看得清（?zoom=s,y 可调）
-  const s = (L2D_W / model.internalModel.width) * ZOOM.s;
+  applyCam();
+}
+function applyCam() {
+  const s = (L2D_W / model.internalModel.width) * cam.s;
   model.scale.set(s);
   model.x = (L2D_W - model.internalModel.width * s) / 2;
-  model.y = -model.internalModel.height * s * ZOOM.y;
+  model.y = -model.internalModel.height * s * cam.y;
 }
 let faceParams = null;
 const core = model.internalModel.coreModel;
@@ -220,7 +229,7 @@ function drawBars(params) {
   ctx.fillText('换算 + 滤波后', x + w, y0); ctx.textAlign = 'left';
   dottedRule(x, y0 + 10, w);
   BARS.forEach((b, k) => {
-    const y = y0 + 40 + k * 48;
+    const y = y0 + 38 + k * 43;
     const v = params ? params[b.id] ?? 0 : 0;
     const [lo, hi] = b.range;
     ctx.font = `700 15px ${FONT}`; ctx.fillStyle = C.ink; ctx.fillText(b.label, x, y);
@@ -294,6 +303,12 @@ function step(t, dtMs) {
   const out = mapper.update(lm, t * 1000, rig.aspect);
   // 校准完成前不驱动角色，保持待机动作
   faceParams = mapper.calibrating ? null : out.params;
+  // 镜头平滑推拉（按时间常数，录制和实时一致）
+  const target = cur.close ? CAM.close : CAM.wide;
+  const k = 1 - Math.exp(-dtMs / 1000 * 5);
+  cam.s += (target.s - cam.s) * k;
+  cam.y += (target.y - cam.y) * k;
+  applyCam();
   model.update(dtMs);
   app.renderer.render(app.stage);
   render(t, faceParams, lm, mapper.calibrating);
@@ -305,7 +320,10 @@ function restart() {
 }
 
 if (!RECORD) {
-  let t0 = performance.now(), last = t0;
+  // ?t=秒：从这个时间点开始播（调镜头、看某个动作用）。先用正脸喂满校准，否则会把中途的表情当零点。
+  const startAt = Number(new URLSearchParams(location.search).get('t') || 0);
+  if (startAt > 0) for (let i = 0; i < 40; i++) mapper.update(rig.pose({}), i * 33 - 2000, rig.aspect);
+  let t0 = performance.now() - startAt * 1000, last = performance.now();
   view.addEventListener('click', () => { restart(); t0 = performance.now(); });
   const loop = (now) => {
     requestAnimationFrame(loop);

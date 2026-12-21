@@ -7,7 +7,7 @@ const { features, toParams, OneEuro, createFaceMapper, IDX } = require('../rende
 const TEMPLATE = {
   [IDX.eyeA.outer]: [0.35, 0.40], [IDX.eyeA.inner]: [0.45, 0.40], [IDX.eyeA.top]: [0.40, 0.385], [IDX.eyeA.bottom]: [0.40, 0.415],
   [IDX.eyeB.outer]: [0.65, 0.40], [IDX.eyeB.inner]: [0.55, 0.40], [IDX.eyeB.top]: [0.60, 0.385], [IDX.eyeB.bottom]: [0.60, 0.415],
-  [IDX.nose]: [0.50, 0.46], [IDX.chin]: [0.50, 0.65],
+  [IDX.nose]: [0.50, 0.46], [IDX.chin]: [0.50, 0.65], [IDX.forehead]: [0.50, 0.25],
   [IDX.browA]: [0.40, 0.35], [IDX.browB]: [0.60, 0.35],
   [IDX.lipTop]: [0.50, 0.55], [IDX.lipBottom]: [0.50, 0.56], [IDX.mouthA]: [0.45, 0.555], [IDX.mouthB]: [0.55, 0.555],
   [IDX.iris[0]]: [0.40, 0.40], [IDX.iris[1]]: [0.60, 0.40],
@@ -82,6 +82,23 @@ test('张嘴和笑', () => {
   near(params(face({ [IDX.lipBottom]: [0.50, 0.60] })).ParamMouthOpenY, 1, 1e-6, '张大嘴');
   assert.ok(params(face({ [IDX.mouthA]: [0.45, 0.545], [IDX.mouthB]: [0.55, 0.545] })).ParamMouthForm > 0.5, '嘴角上扬 = 笑');
   assert.ok(params(face({ [IDX.mouthA]: [0.45, 0.562], [IDX.mouthB]: [0.55, 0.562] })).ParamMouthForm < -0.3, '嘴角下垂');
+});
+
+test('笑：除了嘴角，还要带上眯眼和脸红；不笑、撇嘴时都为 0', () => {
+  const smile = params(face({ [IDX.mouthA]: [0.45, 0.545], [IDX.mouthB]: [0.55, 0.545] }));
+  assert.ok(smile.ParamEyeLSmile > 0.4 && smile.ParamEyeRSmile > 0.4, `眯眼 ${smile.ParamEyeLSmile}`);
+  assert.ok(smile.ParamCheek > 0.4, `脸红 ${smile.ParamCheek}`);
+  const neutral = params(face());
+  assert.equal(neutral.ParamEyeLSmile, 0);
+  assert.equal(neutral.ParamCheek, 0);
+  const frown = params(face({ [IDX.mouthA]: [0.45, 0.562], [IDX.mouthB]: [0.55, 0.562] }));
+  assert.equal(frown.ParamEyeLSmile, 0);
+  assert.equal(frown.ParamCheek, 0);
+});
+
+test('张嘴灵敏度：唇缝到嘴宽的 35% 就算张到最大', () => {
+  // 模板嘴宽 0.1，下唇移到 0.585 → 唇缝 0.035 = 35%
+  near(params(face({ [IDX.lipBottom]: [0.50, 0.585] })).ParamMouthOpenY, 1, 1e-6, '35% 张满');
 });
 
 test('眼珠看向图像右侧：镜像时角色看屏幕左边', () => {
