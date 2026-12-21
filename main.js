@@ -27,7 +27,7 @@ let tracking = false; // 面捕是否开着，由渲染层回报
 
 // 用户设置（目前只有缩放），存在 userData/settings.json，重启后保留。
 const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
-let settings = { scale: 1 };
+let settings = { scale: 1, visible: true };
 function loadSettings() {
   try { settings = { ...settings, ...JSON.parse(fs.readFileSync(settingsFile(), 'utf8')) }; } catch { /* 第一次启动没有文件 */ }
 }
@@ -67,6 +67,7 @@ function createWindow() {
   const { x, y } = defaultPosition();
   win = new BrowserWindow({
     x, y, ...winSize(),
+    show: settings.visible !== false, // 记住上次是显示还是隐藏
     transparent: true,
     frame: false,
     hasShadow: false,
@@ -101,20 +102,53 @@ function createWindow() {
   win.on('closed',() => { clearInterval(cursorTimer); win = null; });
 }
 
+// 菜单栏图标：单击直接显示 / 隐藏桌宠，右键（或按住 Control 单击）弹出菜单。
+let trayMenu = null;
+
+function setPetVisible(visible) {
+  if (!win) return;
+  if (visible) {
+    win.showInactive(); // 不抢当前应用的焦点
+  } else {
+    win.hide();
+    // 藏起来时顺手关掉面捕，免得摄像头还亮着
+    if (tracking) sendTracking('stop');
+  }
+  settings.visible = visible;
+  saveSettings();
+  updateTrayIcon();
+  buildTrayMenu();
+}
+const togglePet = () => setPetVisible(!(win && win.isVisible()));
+// 调试入口（node --inspect 时可调用）：自测菜单栏切换用
+global.__deskPet = {
+  togglePet,
+  state: () => ({ visible: !!(win && win.isVisible()), title: tray && tray.getTitle(), menu: trayMenu && trayMenu.items[0].label, saved: settings.visible }),
+};
+
+function updateTrayIcon() {
+  if (!tray) return;
+  const visible = win ? win.isVisible() : settings.visible !== false;
+  if (process.platform === 'darwin') tray.setTitle(visible ? '🐾' : '💤');
+  tray.setToolTip(visible ? 'desk-pet：点击隐藏，右键打开菜单' : 'desk-pet 已隐藏：点击显示，右键打开菜单');
+}
+
 function createTray() {
   tray = new Tray(nativeImage.createEmpty());
-  if (process.platform === 'darwin') tray.setTitle('🐾');
-  tray.setToolTip('desk-pet');
+  tray.on('click', (e) => (e.ctrlKey ? tray.popUpContextMenu(trayMenu) : togglePet()));
+  tray.on('right-click', () => tray.popUpContextMenu(trayMenu));
+  updateTrayIcon();
   buildTrayMenu();
 }
 
 function buildTrayMenu() {
   if (!tray) return;
+  const visible = win ? win.isVisible() : true;
   const sizeItems = SIZE_PRESETS.map(([label, scale]) => ({
     label, type: 'radio', checked: settings.scale === scale, click: () => setScale(scale),
   }));
   const menu = Menu.buildFromTemplate([
-    { label: '显示 / 隐藏', click: () => (win.isVisible() ? win.hide() : win.show()) },
+    { label: visible ? '隐藏桌宠' : '显示桌宠', click: togglePet },
     { label: `大小（${Math.round(settings.scale * 100)}%，按住 ⌘ 在角色上滚轮可微调）`, submenu: sizeItems },
     { label: '回到右下角', click: () => { const p = defaultPosition(); win.setPosition(p.x, p.y); } },
     { type: 'separator' },
@@ -129,7 +163,7 @@ function buildTrayMenu() {
     { type: 'separator' },
     { label: '退出', role: 'quit' },
   ]);
-  tray.setContextMenu(menu);
+  trayMenu = menu;
 }
 
 ipcMain.on('set-ignore', (_e, ignore) => {
