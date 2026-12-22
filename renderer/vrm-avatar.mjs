@@ -6,12 +6,15 @@ import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
 import { createFinish } from './finish.mjs';
 import { canCustomize, createCustomizer } from './vrm-custom.mjs';
 import { sanitizeLook } from './look.mjs';
-import { faceTargets, gaze, readFaceTraits } from './vrm-face.mjs';
+import { PART_NAMES, faceParts, facePresets, faceTargets, gaze, readFaceTraits } from './vrm-face.mjs';
+import { REST } from './pose.mjs';
+import { createDirector, createMotion } from './motion.mjs';
+import { createEffects } from './effects.mjs';
 
 const FOV = 20;
 const FINGERS = ['Index', 'Middle', 'Ring', 'Little'];
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
-const rad = (d) => (d * Math.PI) / 180;
+const rad = (d) => (d * Math.PI) / 180, TAU = Math.PI * 2;
 const euler = (x, y, z) => new THREE.Quaternion().setFromEuler(new THREE.Euler(x, y, z, 'YXZ'));
 
 export async function createVrmAvatar({ canvas, url, width, height, pixelRatio = window.devicePixelRatio || 1, mirror = true }) {
@@ -53,7 +56,7 @@ export async function createVrmAvatar({ canvas, url, width, height, pixelRatio =
   let hipsRestY = node.hips.position.y;
   const feet = ['leftFoot', 'rightFoot', 'leftToes', 'rightToes'].filter((n) => node[n]);
 
-  // ---- 待机姿势 ----
+  // ---- 面捕时，识别不到的部位停在这个站姿（换算代码按它算的） ----
   const relaxed = {};
   for (const [side, s] of [['left', 1], ['right', -1]]) {
     relaxed[side + 'UpperArm'] = euler(0, 0, -s * rad(72));
@@ -62,23 +65,11 @@ export async function createVrmAvatar({ canvas, url, width, height, pixelRatio =
       for (const [seg, a] of [['Proximal', 14], ['Intermediate', 20], ['Distal', 12]]) relaxed[side + f + seg] = euler(0, 0, -s * rad(a + i * 3));
     });
   }
-  let time = 0, focus = { x: 0, y: 0 }, wave = 0, nextBlink = 2, tracking = null;
+  let time = 0, focus = { x: 0, y: 0 }, nextBlink = 2, tracking = null;
   const IDENT = new THREE.Quaternion();
   function idlePose() {
-    const p = { ...relaxed };
-    const br = Math.sin(time * 1.6);
-    p.hips = euler(0, 0, rad(0.8) * Math.sin(time * 0.7));
-    p.spine = euler(rad(1) * br, 0, -rad(0.8) * Math.sin(time * 0.7));
-    p.chest = euler(rad(0.8) * br, 0, 0);
-    p.leftUpperArm = euler(0, 0, -rad(72 + 1.5 * br));
-    p.rightUpperArm = euler(0, 0, rad(72 + 1.5 * br));
-    if (wave > 0) { // 点击时挥挥手（角色左手）
-      const e = Math.min(1, wave * 3, (2.2 - wave) * 4);
-      p.leftUpperArm = euler(0, 0, rad(-72 + 82 * e));
-      p.leftLowerArm = euler(0, 0, rad((75 + 22 * Math.sin(time * 11)) * e));
-      p.leftHand = euler(rad(-85 * e), 0, 0);
-      FINGERS.forEach((f) => ['Proximal', 'Intermediate', 'Distal'].forEach((k) => { p['left' + f + k] = IDENT; }));
-    }
+    const br = Math.sin(time * 1.6), p = { ...relaxed, hips: euler(0, 0, rad(0.8) * Math.sin(time * 0.7)), spine: euler(rad(1) * br, 0, -rad(0.8) * Math.sin(time * 0.7)), chest: euler(rad(0.8) * br, 0, 0) };
+    p.leftUpperArm = euler(0, 0, -rad(72 + 1.5 * br)); p.rightUpperArm = euler(0, 0, rad(72 + 1.5 * br));
     return p;
   }
 
@@ -88,15 +79,24 @@ export async function createVrmAvatar({ canvas, url, width, height, pixelRatio =
   let anime = false; vrm.scene.traverse((o) => { if ([].concat(o.material || []).some((m) => m.isMToonMaterial)) anime = true; });
   if (!anime) finish.realistic();
   let look = null;
+  // ---- 平时的姿势和小动作（pose.mjs、motion.mjs） ----
+  const director = createDirector(), effects = createEffects(scene);
+  const motion = createMotion({ rest, place: custom ? custom.place : (seg, p) => p.map((v, i) => rest[seg][i] + size * (v - REST[seg][i])) });
+  const swing = { a: 0, v: 0, to: 0 }; // 被拎着时身子像钟摆一样晃
+  let fade = 0; const from = {}, fromHips = new THREE.Vector3(); // 在面捕和待机之间切换时的过渡
+  const glance = { x: 0, y: 0, next: 1 };
+
   /** 换上捏脸数据（look.mjs 的格式）；live：正在拖滑杆，表情先不重算。模型不支持时抛错。 */
   function setLook(raw, opts) {
     if (!custom) throw new Error('这个模型还不支持捏脸，目前只支持 3D 女孩');
     look = sanitizeLook(raw);
+    director.dress(look);
     finish.restore();
     const shaped = custom.apply(look, opts);
-    finish.apply(look.picks.finish === 'soft'); finish.aim(rad(view.yaw || 0));
+    finish.tones(custom.skinColor(), custom.hairColor(look)); finish.apply(look.picks.finish === 'soft'); finish.aim(rad(view.yaw || 0));
     if (!shaped) return;
     for (const name of Object.keys(node)) rest[name] = custom.restOf(name);
+    finish.chin(rest.neck[1]);
     hipsRestY = node.hips.position.y;
     solver = makeSolver();
   }
@@ -104,27 +104,76 @@ export async function createVrmAvatar({ canvas, url, width, height, pixelRatio =
   // ---- 每帧 ----
   const current = {};
   const traits = readFaceTraits(vrm);
-  const NEUTRAL = { ParamMouthForm: 0, ParamMouthOpenY: 0, ParamEyeLOpen: 1, ParamEyeROpen: 1, ParamEyeBallX: 0, ParamEyeBallY: 0, ParamBrowLY: 0, ParamBrowRY: 0 };
-  const SMILE = { ...NEUTRAL, ParamMouthForm: 1, ParamEyeLOpen: 0.6, ParamEyeROpen: 0.6 };
-  const face = { blinkL: 0, blinkR: 0, aa: 0, happy: 0, relaxed: 0, surprised: 0, yaw: 0, pitch: 0 };
+  const face = { blinkL: 0, blinkR: 0, aa: 0, happy: 0, relaxed: 0, surprised: 0, yaw: 0, pitch: 0, blush: 0 };
   const expr = (name, v) => { if (vrm.expressionManager) vrm.expressionManager.setValue(name, clamp(v, 0, 1)); };
+  // VRoid 模型的脸有几十个细分部件（笑眼、眯眼、虎牙……），直接用它们拼神态
+  const partMeshes = [], parts = Object.fromEntries(PART_NAMES.map((n) => [n, 0])), bound = new Set();
+  vrm.scene.traverse((o) => { if (!o.morphTargetDictionary) return; const at = {}; for (const [k, i] of Object.entries(o.morphTargetDictionary)) { const n = (k.match(/Fcl_(\w+)$/) || [])[1]; if (n in parts) at[n] = i; } if ('EYE_Joy_L' in at) partMeshes.push([o, at]); });
+  for (const e of vrm.expressionManager ? vrm.expressionManager.expressions : []) for (const b of e.binds || e._binds || []) if (Number.isInteger(b.index)) for (const [o, at] of partMeshes) for (const n in at) if (at[n] === b.index && (b.primitives || []).includes(o)) bound.add(n);
 
   function update(dt) {
-    dt = Math.min(dt, 0.1);
+    dt = clamp(dt, 0, 0.1) || 0; // 网页第一帧的时间可能比起点还早，算出来是负数，不夹住表情会冲到几十亿、整张脸飞出画面
     time += dt;
-    if (wave > 0) wave = Math.max(0, wave - dt);
-    const target = idlePose();
-    const p = tracking && tracking.params;
-    const bones = tracking && tracking.bones;
-    if (bones) {
-      // 看得见的部位用识别结果，看不见的留在待机姿势
-      if (bones.chest) for (const k of ['hips', 'spine', 'chest']) target[k] = new THREE.Quaternion(...bones[k]);
-      for (const [k, q] of Object.entries(bones)) if (k !== 'headFallback') target[k] = new THREE.Quaternion(...q);
+    const p = tracking && tracking.params, bones = tracking && tracking.bones, driven = !!(bones && Object.keys(bones).some((k) => k !== 'headFallback'));
+    if (driven !== !!update.driven) { update.driven = driven; fade = 1; for (const n of Object.keys(node)) (from[n] = from[n] || new THREE.Quaternion()).copy(node[n].quaternion); fromHips.copy(node.hips.position); for (const n of Object.keys(node)) current[n] = from[n].clone(); motion.snap(); }
+    const now = director.update(driven || p ? 0 : dt);
+    if (driven) trackedPose(dt, p, bones); else freePose(dt, p, now);
+    if (fade > 0) { fade = Math.max(0, fade - dt / 0.4); const k = fade * fade * (3 - 2 * fade); for (const n of Object.keys(node)) node[n].quaternion.slerp(from[n], k); node.hips.position.lerp(fromHips, k); }
+
+    // ---- 表情 ----
+    nextBlink -= dt;
+    const blink = nextBlink < 0.14 ? 1 - Math.abs(nextBlink - 0.07) / 0.07 : 0;
+    if (nextBlink < 0) nextBlink = Math.random() < 0.15 ? 0.3 : 2 + Math.random() * 3; // 偶尔连眨两下
+    let g, fp = null;
+    if (p) g = { ...faceTargets(p, traits), blush: 0 };
+    else {
+      const f = { smile: 0.5, ...now.face }, head = now.pose.head;
+      if ((glance.next -= dt) < 0) { glance.next = 0.9 + Math.random() * 2; glance.x = (Math.random() - 0.5) * 0.12; glance.y = (Math.random() - 0.5) * 0.08; } // 眼珠时不时微动，不发直
+      // 头歪着、转着的时候，眼睛仍看向你（或者看鼠标）
+      const see = now.look ? { x: now.look[0], y: -now.look[1] } : { x: focus.x * 0.6 - head[1] / 26, y: -focus.y * 0.6 + head[0] / 30 };
+      g = { blinkL: blink, blinkR: blink, aa: 0, happy: 0, relaxed: 0, surprised: 0, blush: f.blush || 0, ...gaze(clamp(see.x + glance.x, -1, 1), clamp(see.y + glance.y, -1, 1), traits) };
+      if (partMeshes.length) { fp = faceParts(f, face.blinkL, face.blinkR); g.blinkL = g.blinkR = blink; } else { const q = facePresets(f, traits); Object.assign(g, q, { blinkL: Math.max(q.blinkL, blink * (1 - q.happy)), blinkR: Math.max(q.blinkR, blink * (1 - q.happy)) }); }
     }
+    if (!anime) g.relaxed = Math.max(g.relaxed, 0.3 * clamp(1 - g.aa - g.happy - g.surprised, 0, 1)); // 真人脸完全没表情时像在生气，留一点笑意
+    for (const k of Object.keys(face)) face[k] += (g[k] - face[k]) * (1 - Math.exp(-dt * (k.startsWith('blink') ? 45 : k === 'blush' ? 5 : 20)));
+    const own = partMeshes.length && !p; // 细分部件自己画眨眼
+    expr('blinkLeft', own ? 0 : face.blinkL); expr('blinkRight', own ? 0 : face.blinkR);
+    for (const k of ['aa', 'happy', 'relaxed', 'surprised']) expr(k, face[k]);
+    if (vrm.lookAt) { vrm.lookAt.yaw = face.yaw; vrm.lookAt.pitch = face.pitch; }
+    for (const n of PART_NAMES) parts[n] += ((fp ? fp[n] : 0) - parts[n]) * (/Close/.test(n) && fp ? 1 : 1 - Math.exp(-dt * 16));
+    finish.blush(face.blush);
+    if (custom) custom.animate(time);
+    vrm.update(dt);
+    for (const [o, at] of partMeshes) for (const n in at) o.morphTargetInfluences[at[n]] = bound.has(n) ? o.morphTargetInfluences[at[n]] + parts[n] : parts[n]; // 标准表情也在用的部件每帧会被清零，加上去；其余直接写
+    if (custom) custom.drape(dt);
+
+    // ---- 漫画符号、影子 ----
+    const hp = node.head.getWorldPosition(new THREE.Vector3()), k = custom ? custom.headScale() : size;
+    for (const f of now.fx) effects.spawn(f, { k, size: clamp(view.h / 1.35, 1, 1.5) }); // 镜头远时符号画大一点，小窗口里也看得清
+    const low = Math.min(...feet.map((f) => node[f].getWorldPosition(new THREE.Vector3()).y - rest[f][1]));
+    effects.update(dt, { x: hp.x, y: hp.y + 0.08 * k, z: hp.z, k }, { x: node.hips.position.x * 0.5, z: 0.01, lift: Number.isFinite(low) ? Math.max(0, low) : 0, w: 0.52 * size * (look && look.picks.ratio === 'chibi' ? 0.85 : 1) });
+  }
+
+  /** 平时：站姿 + 小动作，头和胸口跟着鼠标转一点；只识别到脸时头由面捕决定 */
+  function freePose(dt, p, now) {
+    const g = now.pose, head = p ? [-p.ParamAngleY, p.ParamAngleX, -p.ParamAngleZ] : [g.head[0] + focus.y * 13, g.head[1] + focus.x * 24, g.head[2] - focus.x * 3];
+    const chest = p ? g.chest : [g.chest[0] + focus.y * 2, g.chest[1] + focus.x * 7, g.chest[2]];
+    const r = motion.step(dt, { ...g, head, chest }, now.speed);
+    for (const [name, n] of Object.entries(node)) n.quaternion.copy(r.bones[name] || IDENT);
+    node.hips.position.copy(r.hips);
+    // 被拎着：绕头顶摆
+    swing.v += (-((TAU * 1.05) ** 2) * (swing.a - swing.to) - 2 * 0.16 * TAU * 1.05 * swing.v) * dt; swing.a = clamp(swing.a + swing.v * dt, -0.34, 0.34); swing.to *= Math.exp(-dt * 9);
+    const py = rest.head[1] + 0.2 * size; vrm.scene.rotation.z = swing.a + (vrm.scene.userData.tilt || 0); vrm.scene.position.set(py * Math.sin(swing.a), py * (1 - Math.cos(swing.a)), 0);
+  }
+
+  function trackedPose(dt, p, bones) {
+    const target = idlePose(); swing.a = swing.v = 0; vrm.scene.rotation.z = 0; vrm.scene.position.set(0, 0, 0);
+    // 看得见的部位用识别结果，看不见的留在待机姿势
+    for (const [k, q] of Object.entries(bones)) if (k !== 'headFallback') target[k] = new THREE.Quaternion(...q);
     // 头：有脸用面捕角度（+X 转向屏幕右、+Y 抬头、+Z 在画面里顺时针），没脸用耳朵和鼻子估计；都没有就看鼠标
     let head;
     if (p) head = euler(-rad(p.ParamAngleY), rad(p.ParamAngleX), -rad(p.ParamAngleZ));
-    else if (bones && bones.headFallback) head = new THREE.Quaternion(...bones.headFallback);
+    else if (bones.headFallback) head = new THREE.Quaternion(...bones.headFallback);
     else head = euler(rad(focus.y * 14), rad(focus.x * 28), 0);
     target.neck = IDENT.clone().slerp(head, 0.4);
     target.head = IDENT.clone().slerp(head, 0.6);
@@ -138,29 +187,11 @@ export async function createVrmAvatar({ canvas, url, width, height, pixelRatio =
       n.quaternion.copy(c);
     }
     // 脚踩地：蹲下、抬腿时把胯放到让最低的那只脚正好着地的高度
-    node.hips.position.y = hipsRestY;
+    node.hips.position.set(rest.hips[0], hipsRestY, rest.hips[2]);
     vrm.scene.updateMatrixWorld(true);
     const v = new THREE.Vector3();
     const drop = Math.min(...feet.map((f) => node[f].getWorldPosition(v).y - rest[f][1]));
     if (Number.isFinite(drop)) node.hips.position.y = hipsRestY - drop;
-
-    // ---- 表情 ----
-    let g;
-    if (p) g = faceTargets(p, traits);
-    else {
-      g = { ...faceTargets(wave > 0 ? SMILE : NEUTRAL, traits), ...gaze(focus.x * 0.6, -focus.y * 0.6, traits) };
-      nextBlink -= dt;
-      if (nextBlink < 0.14) g.blinkL = g.blinkR = 1 - Math.abs(nextBlink - 0.07) / 0.07;
-      if (nextBlink < 0) nextBlink = 2 + Math.random() * 3;
-    }
-    if (!anime) g.relaxed = Math.max(g.relaxed, 0.3 * clamp(1 - g.aa - g.happy - g.surprised, 0, 1)); // 真人脸完全没表情时像在生气，留一点笑意
-    for (const k of Object.keys(face)) face[k] += (g[k] - face[k]) * (1 - Math.exp(-dt * (k.startsWith('blink') ? 45 : 20)));
-    expr('blinkLeft', face.blinkL); expr('blinkRight', face.blinkR);
-    for (const k of ['aa', 'happy', 'relaxed', 'surprised']) expr(k, face[k]);
-    if (vrm.lookAt) { vrm.lookAt.yaw = face.yaw; vrm.lookAt.pitch = face.pitch; }
-    if (custom) custom.animate(time);
-    vrm.update(dt);
-    if (custom) custom.drape(dt);
   }
 
   // ---- 镜头 ----
@@ -173,9 +204,9 @@ export async function createVrmAvatar({ canvas, url, width, height, pixelRatio =
     camera.position.set(view.x + Math.sin(a) * d, view.y, Math.cos(a) * d);
     camera.lookAt(view.x, view.y, 0);
     sun.position.set(0.6 * Math.cos(a) + 2 * Math.sin(a), 1.4, 2 * Math.cos(a) - 0.6 * Math.sin(a));
-    finish.aim(a);
+    finish.aim(a); finish.zoom(view.h / canvas.height);
   }
-  function resize(w, hh) { renderer.setSize(w, hh, false); canvas.style.width = `${w}px`; canvas.style.height = `${hh}px`; camera.aspect = w / hh; camera.updateProjectionMatrix(); }
+  function resize(w, hh) { renderer.setSize(w, hh, false); canvas.style.width = `${w}px`; canvas.style.height = `${hh}px`; camera.aspect = w / hh; camera.updateProjectionMatrix(); finish.zoom(view.h / canvas.height); }
   resize(width, height); setView({});
 
   return {
@@ -184,9 +215,20 @@ export async function createVrmAvatar({ canvas, url, width, height, pixelRatio =
     get solver() { return solver; },
     get look() { return look; },
     setLook,
+    /** 这个模型能不能捏脸 */
+    get customizable() { return !!custom; },
+    /** 屏幕上一个点对应多少米 */
+    get metersPerPoint() { return view.h / (renderer.domElement.height / renderer.getPixelRatio()); },
+    /** 头比原来大几倍 */
+    get headScale() { return custom ? custom.headScale() : 1; },
+    /** 画面上的一点（0..1，左上角为 0,0）落在头上还是身上 */
+    partAt(x, y) { const k = custom ? custom.headScale() : size, p = node.head.getWorldPosition(new THREE.Vector3()); p.y += 0.09 * k; const wide = view.h * camera.aspect; return Math.hypot((x - 0.5) * wide - (p.x - view.x), (0.5 - y) * view.h - (p.y - view.y)) < 0.135 * k ? 'head' : 'body'; },
     originalColor(id) { return custom && custom.originalColor(id); },
     /** 全身入镜的取景：脚的位置不变，长高了就拉远 */
-    fitView() { const h = look ? Math.max(2, custom.top(look) + 0.27) : 2 * size; return { x: 0, y: h / 2 - 0.07 * size, h }; },
+    fitView() {
+      if (look && look.picks.ratio === 'chibi') { const h = custom.top(look) / 0.83; return { x: 0, y: h * 0.46, h }; } // Q 版个子小，凑近拍
+      const h = look ? Math.max(look.picks.ratio === 'real' ? 2 : 1.86, custom.top(look) + 0.27) : 2 * size; return { x: 0, y: h / 2 - 0.07 * size, h };
+    },
     update, setView, resize,
     /** 姿势不变，让布料和头发自己晃 secs 秒停稳（拍照、核对用） */
     settle(secs) { for (let i = 0; i < secs * 30; i++) { vrm.update(1 / 30); if (custom) custom.drape(1 / 30); } },
@@ -196,7 +238,18 @@ export async function createVrmAvatar({ canvas, url, width, height, pixelRatio =
     recalibrate() { solver.recalibrate(); },
     /** 眼神跟随：-1..1，x 正 = 屏幕右，y 正 = 屏幕下 */
     setFocus(x, y) { focus = { x: clamp(x, -1, 1), y: clamp(y, -1, 1) }; },
-    wave() { wave = 2.2; },
+    /** 做一个动作，名字见 motion.mjs 的 ACTS */
+    play(name) { return director.play(name); },
+    wave() { director.play('wave'); },
+    get acting() { return director.acting; },
+    /** 固定在某个姿势（名字见 pose.mjs 的 POSES），不呼吸不眨眼不乱动，马上到位；null 恢复 */
+    still(id) { director.still(id); motion.snap(); effects.clear(); nextBlink = id ? Infinity : 2 + Math.random() * 3; this.wake(); },
+    /** 把眨到一半的眼睁开（拍照前调用，下一次 update 生效） */
+    wake() { nextBlink = Math.max(nextBlink, 0.7); face.blinkL = face.blinkR = 0; },
+    /** 被拎起来 / 放下 */
+    hold(on) { director.hold(on); },
+    /** 拎着移动：每秒往屏幕右边移了多少米 */
+    drag(v) { swing.to = clamp(-v * 0.2, -0.24, 0.24); },
     bonePosition(name) { return node[name].getWorldPosition(new THREE.Vector3()).toArray(); },
   };
 }

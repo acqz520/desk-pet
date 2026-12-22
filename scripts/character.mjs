@@ -1,7 +1,7 @@
 // 换角色的命令行工具（流程见 .claude/skills/desk-pet-character/SKILL.md）：
 //   npm run character -- inspect <文件.vrm | 文件.model3.json>   授权、骨骼、表情 / 参数齐不齐
 //   npm run character -- check <模型名>                          3D：真实照片核对 + 外观表情拼图
-//   npm run character -- looks                                捏脸：每个滑杆两头、表情、配饰、随机结果的拼图
+//   npm run character -- looks [face,body,…]                  捏脸：每个滑杆两头、表情、衣服、姿势、小动作、随机结果的拼图；可以只拍其中几张
 //   npm run character -- record <模型名>                         录演示视频 + 抽帧拼图
 // 模型名 = models/vrm/<模型名>.vrm 或 models/<模型名>/<模型名>.model3.json。产物都在 demo/out/。
 import fs from 'node:fs';
@@ -95,14 +95,16 @@ async function check(name) {
 }
 
 async function looks() {
-  const names = arg ? arg.split(',') : ['face', 'body', 'wear', 'style', 'soft', 'combo', 'mix'];
-  const all = await withServer((base) => Promise.all([names.filter((n) => !['wear', 'style', 'soft'].includes(n)), ['wear'], ['style', 'soft']].map((g) => g.filter((n) => names.includes(n))).filter((g) => g.length).map((g) => page(`${base}/demo/tools/look-check.html?only=${g}`, 'window.report', 90))));
+  const names = arg ? arg.split(',') : ['face', 'body', 'wear', 'style', 'soft', 'show', 'pose', 'act', 'combo', 'mix'];
+  const all = await withServer((base) => Promise.all([['face', 'body'], ['wear', 'combo'], ['style', 'soft', 'mix'], ['show', 'pose', 'act']].map((g) => g.filter((n) => names.includes(n))).filter((g) => g.length).map((g) => page(`${base}/demo/tools/look-check.html?only=${g}`, 'window.report', 90))));
   const r = { liveMs: Math.min(...all.map((x) => x.liveMs)), fullMs: Math.max(...all.map((x) => x.fullMs)), shots: all.reduce((a, x) => a + x.shots, 0) };
   ok(r.liveMs < 33, `拖滑杆每次 ${r.liveMs} ms，松手 ${r.fullMs} ms，共 ${r.shots} 格`);
   const swap = Math.max(...all.map((x) => x.swap)); ok(swap < 1, `画风切走再切回来，画面差 ${swap}%`);
+  const jump = Math.max(...all.map((x) => x.hiccup)); ok(jump <= 1.2, `时间差是负数或特别大时表情不乱跳，最大 ${+jump.toFixed(2)}`);
+  const e = all.map((x) => x.eyes); ok(e.every((x) => x.stare < 0.05 && x.mid > 0.4 && x.wake < 0.05), `固定姿势不眨眼，拍照不会拍到半闭眼（${JSON.stringify(e[0])}）`);
   const n = await withServer((base) => page(`${base}/studio/index.html`, 'window.__studio && document.querySelectorAll(".card img").length', 20));
   ok(n > 0, `捏脸网页能打开，风格小图 ${n} 张`);
-  console.log('看图确认：demo/out/look-*.jpg（脸、体型、衣服、风格、配饰和随机）');
+  console.log('看图确认：demo/out/look-*.jpg（脸、体型、衣服、风格、画风对比、实际样子、姿势、小动作、配饰和随机）');
 }
 
 async function record(name) {

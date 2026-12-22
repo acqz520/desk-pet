@@ -16,7 +16,7 @@ main { display: grid; grid-template-columns: minmax(0, 1fr) 388px; grid-template
 .loading { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; padding: 24px; text-align: center; font-weight: 600; }
 .views, .moods { position: absolute; display: flex; gap: 4px; padding: 4px; border-radius: 999px; background: rgb(255 255 255 / .72); }
 .views { top: 18px; left: 18px; }
-.moods { bottom: 18px; left: 50%; transform: translateX(-50%); white-space: nowrap; }
+.moods { bottom: 18px; left: 50%; transform: translateX(-50%); white-space: nowrap; max-width: calc(100% - 20px); overflow-x: auto; scrollbar-width: none; }
 .views button, .moods button { padding: 8px 14px; border-radius: 999px; font-size: 14px; font-weight: 600; }
 .views button:hover, .moods button:hover { background: #fff; }
 .views [aria-pressed=true] { background: var(--on); color: #fff; }

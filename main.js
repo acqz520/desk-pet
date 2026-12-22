@@ -29,7 +29,10 @@ const LOOK_FILE = path.join(ROOT, 'custom/look.json');
 const CUSTOM = ['我捏的角色', 'Custom', 'models/vrm/Pixiv.vrm'];
 const characters = () => (fs.existsSync(LOOK_FILE) ? [CUSTOM, ...CHARACTERS] : CHARACTERS);
 const modelPath = () => process.env.PET_MODEL || (characters().find((c) => c[1] === settings.model) || CHARACTERS[0])[2];
-const petUrl = () => `pet://app/renderer/index.html?model=${encodeURIComponent('pet://app/' + modelPath())}`
+// Q 版开关：能捏脸的角色才有；自己捏的那个如果本来就存成 Q 版，开关就不用管了
+const canChibi = () => ['Pixiv', 'Custom'].includes(settings.model) && !process.env.PET_MODEL;
+const lookIsChibi = () => { if (settings.model !== 'Custom') return false; try { return JSON.parse(fs.readFileSync(LOOK_FILE, 'utf8')).picks.ratio === 'chibi'; } catch { return false; } };
+const petUrl = () => `pet://app/renderer/index.html?model=${encodeURIComponent('pet://app/' + modelPath())}${settings.chibi && canChibi() ? '&ratio=chibi' : ''}`
   + (settings.model === 'Custom' && !process.env.PET_MODEL && fs.existsSync(LOOK_FILE) ? `&look=${encodeURIComponent(`pet://app/custom/look.json?t=${Date.now()}`)}` : '');
 
 // 用自定义协议提供项目内文件，渲染层用 fetch/XHR 读模型时不受 file:// 限制。
@@ -45,7 +48,7 @@ let tracking = false; // 面捕是否开着，由渲染层回报
 
 // 用户设置（目前只有缩放），存在 userData/settings.json，重启后保留。
 const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
-let settings = { scale: 1, visible: true, model: 'Pixiv' };
+let settings = { scale: 1, visible: true, model: 'Pixiv', chibi: false };
 function loadSettings() {
   try { settings = { ...settings, ...JSON.parse(fs.readFileSync(settingsFile(), 'utf8')) }; } catch { /* 第一次启动没有文件 */ }
 }
@@ -112,7 +115,7 @@ function createWindow() {
     const p = screen.getCursorScreenPoint();
     const b = win.getBounds();
     if (drag) win.setPosition(p.x - drag.offsetX, p.y - drag.offsetY);
-    win.webContents.send('cursor', { x: p.x - b.x, y: p.y - b.y });
+    win.webContents.send('cursor', { x: p.x - b.x, y: p.y - b.y, sx: p.x });
   }, 33);
 
   // 渲染层日志转到终端，方便排查模型加载失败。
@@ -142,8 +145,9 @@ const togglePet = () => setPetVisible(!(win && win.isVisible()));
 global.__deskPet = {
   togglePet,
   setCharacter,
+  setChibi,
   openStudio,
-  state: () => ({ model: settings.model, characters: trayMenu && trayMenu.items.find((i) => i.label === '角色').submenu.items.map((i) => [i.label, i.checked]), visible: !!(win && win.isVisible()), title: tray && tray.getTitle(), menu: trayMenu && trayMenu.items[0].label, saved: settings.visible }),
+  state: () => ({ model: settings.model, chibi: settings.chibi, characters: trayMenu && trayMenu.items.find((i) => i.label === '角色').submenu.items.map((i) => [i.label, i.checked]), visible: !!(win && win.isVisible()), title: tray && tray.getTitle(), menu: trayMenu && trayMenu.items[0].label, saved: settings.visible }),
 };
 
 function updateTrayIcon() {
@@ -168,6 +172,11 @@ function setCharacter(id, { reload = false } = {}) {
   tracking = false; // 重新加载页面，面捕随之停掉
   win.loadURL(petUrl());
   buildTrayMenu();
+}
+
+function setChibi(on) {
+  settings.chibi = on;
+  setCharacter(settings.model, { reload: true });
 }
 
 // 网页上点「放到桌面」后换上新样子，藏着的话也显示出来
@@ -220,6 +229,7 @@ function buildTrayMenu() {
       enabled: !process.env.PET_MODEL,
       submenu: characters().map(([label, id]) => ({ label, type: 'radio', checked: settings.model === id, click: () => setCharacter(id) })),
     },
+    { label: 'Q 版（四头身，更可爱）', type: 'checkbox', checked: canChibi() && (settings.chibi || lookIsChibi()), enabled: canChibi() && !lookIsChibi(), click: (item) => setChibi(item.checked) },
     { label: '捏脸…', click: openStudio },
     { type: 'separator' },
     tracking
@@ -266,11 +276,13 @@ ipcMain.on('tracking-state', (_e, on) => { tracking = !!on; buildTrayMenu(); });
 ipcMain.on('scale-by', (_e, factor) => setScale(settings.scale * factor));
 
 app.whenReady().then(() => {
-  protocol.handle('pet', (req) => {
+  protocol.handle('pet', async (req) => {
     const { pathname } = new URL(req.url);
     const file = path.normalize(path.join(ROOT, decodeURIComponent(pathname)));
     if (!file.startsWith(ROOT)) return new Response('forbidden', { status: 403 });
-    return net.fetch(pathToFileURL(file).toString());
+    const res = await net.fetch(pathToFileURL(file).toString());
+    // 不让页面缓存：开着桌宠改了代码，切角色重载时要能看到新的
+    return new Response(res.body, { status: res.status, headers: { ...Object.fromEntries(res.headers), 'cache-control': 'no-store' } });
   });
   if (process.platform === 'darwin') app.dock.hide();
   loadSettings();

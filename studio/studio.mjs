@@ -1,6 +1,6 @@
 // 捏脸网页：左边实时预览，右边调节。数据格式和变形计算在 renderer/look.mjs，用到模型上的部分在 renderer/vrm-custom.mjs。
 import { createVrmAvatar } from '../renderer/vrm-avatar.mjs';
-import { ACCESSORIES, COLORS, PICKS, SLIDERS, STYLES, cleanText, decodeLook, defaultLook, encodeLook, randomLook, sanitizeLook, toggleAcc } from '../renderer/look.mjs';
+import { ACCESSORIES, COLORS, PICKS, SLIDERS, STYLES, cleanText, decodeLook, encodeLook, freshLook, randomLook, sanitizeLook, toggleAcc } from '../renderer/look.mjs';
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
@@ -12,7 +12,9 @@ const store = {
 // 存档：[{ look, img }]，img 是小图；读出来的东西一律再过滤一遍
 let saves = (Array.isArray(store.get(SAVES)) ? store.get(SAVES) : []).filter((s) => s && s.look).slice(0, MAX_SAVES).map((s) => ({ look: sanitizeLook(s.look), img: /^data:image\/(webp|png|jpeg);base64,/.test(s.img) ? s.img : '' }));
 
-let look = sanitizeLook(store.get(KEY));
+/** 上次捏到一半的角色。头身比是后来才有的：以前存的没有这一项，打开时换上新画风（想换回去，「风格」页里点「平涂」「原样」） */
+function resume() { const raw = store.get(KEY); if (!raw) return freshLook(); const l = sanitizeLook(raw); return raw.picks && raw.picks.ratio ? l : { ...l, picks: { ...l.picks, finish: 'soft', ratio: 'anime' } }; }
+let look = resume();
 let tab = 'style', view = 'body', yaw = 0, zoom = 1, avatar = null;
 const undo = [];
 
@@ -21,7 +23,7 @@ const canvas = $('view'), stage = canvas.parentElement;
 const cam = { x: 0, y: 0.93, h: 2, yaw: 0 };
 function targetView() {
   if (view === 'body') { const v = avatar.fitView(); return { x: 0, y: v.y - 0.045 * v.h, h: v.h * 1.13 * zoom }; } // 下面给表情按钮留位置
-  const k = 1 + 0.45 * Math.max(0, look.sliders.head);
+  const k = Math.max(1, avatar.headScale);
   const tall = ['bunnyEars', 'witch', 'halo'].some((a) => look.acc.includes(a)) ? 0.06 : look.picks.hairStyle === 'bun' || ACCESSORIES.some((a) => a.part === '头上' && look.acc.includes(a.id)) ? 0.03 : 0;
   return { x: 0, y: avatar.rest.head[1] + (0.045 + tall) * k, h: (0.46 + tall * 2) * k * zoom };
 }
@@ -49,7 +51,7 @@ function snapshot(w, h, viewOf) {
   shooting = true;
   const ratio = avatar.renderer.getPixelRatio();
   try {
-    avatar.update(1 / 60); // 刚换过体型时骨架还停在 T 字姿势，先走一帧
+    avatar.wake(); avatar.update(1 / 60); // 别拍到半闭眼；刚换过体型时骨架还停在 T 字姿势，也要先走一帧
     avatar.renderer.setPixelRatio(1); avatar.resize(w, h); avatar.setView(viewOf()); avatar.render();
     const c = el('canvas', { width: w, height: h }); c.getContext('2d').drawImage(canvas, 0, 0, w, h); return c;
   } finally { avatar.renderer.setPixelRatio(ratio); avatar.resize(stage.clientWidth, stage.clientHeight); shooting = false; }
@@ -64,33 +66,30 @@ $('photo').onclick = () => {
   });
 };
 const thumb = () => snapshot(180, 240, portrait).toDataURL('image/webp', 0.85);
-/** 风格卡片的小图：借用同一个角色逐个换装拍，拍完换回来 */
+/** 风格卡片的小图：打开网页时借用同一个角色逐个换装拍一遍，拍完换回来。八套要两秒左右，所以换画风、头身比时不重拍 */
 let styleThumbs = null;
 function shootStyles() {
   styleThumbs = {};
-  for (const s of STYLES) { avatar.setLook(s.look); for (let i = 0; i < 12; i++) avatar.update(1 / 30); styleThumbs[s.id] = thumb(); }
-  avatar.setLook(look);
+  for (const s of STYLES) { avatar.setLook(keep(sanitizeLook(s.look), 'auto')); avatar.still(null); for (let i = 0; i < 12; i++) avatar.update(1 / 30); styleThumbs[s.id] = thumb(); }
+  avatar.setLook(look); avatar.still(null);
 }
 
 let grab = null;
-canvas.addEventListener('pointerdown', (e) => { grab = { x: e.clientX, yaw }; canvas.setPointerCapture(e.pointerId); canvas.classList.add('drag'); });
+canvas.addEventListener('pointerdown', (e) => { grab = { x: e.clientX, y: e.clientY, yaw }; canvas.setPointerCapture(e.pointerId); canvas.classList.add('drag'); });
 canvas.addEventListener('pointermove', (e) => { if (grab) yaw = grab.yaw - (e.clientX - grab.x) * 0.5; });
-for (const t of ['pointerup', 'pointercancel']) canvas.addEventListener(t, () => { grab = null; canvas.classList.remove('drag'); });
+for (const t of ['pointerup', 'pointercancel']) canvas.addEventListener(t, (e) => {
+  if (grab && avatar && t === 'pointerup' && Math.hypot(e.clientX - grab.x, e.clientY - grab.y) < 4) { // 没拖动就是点了一下：点头是摸头，点别处随便来一个
+    const r = canvas.getBoundingClientRect(), head = avatar.partAt((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height) === 'head';
+    avatar.play(head ? 'pat' : ['wave', 'hop', 'heart', 'peace'][Math.floor(Math.random() * 4)]);
+  }
+  grab = null; canvas.classList.remove('drag');
+});
 canvas.addEventListener('dblclick', () => { yaw = Math.round(yaw / 360) * 360; zoom = 1; });
 canvas.addEventListener('wheel', (e) => { e.preventDefault(); zoom = Math.min(1.8, Math.max(0.5, zoom * Math.exp(e.deltaY * 0.001))); }, { passive: false });
 function setView(v) { view = v; zoom = 1; for (const b of document.querySelectorAll('[data-view]')) b.setAttribute('aria-pressed', b.dataset.view === v); }
 for (const b of document.querySelectorAll('[data-view]')) b.onclick = () => setView(b.dataset.view);
 
-const P0 = { ParamAngleX: 0, ParamAngleY: 0, ParamAngleZ: 0, ParamMouthForm: 0, ParamMouthOpenY: 0, ParamEyeLOpen: 1, ParamEyeROpen: 1, ParamEyeBallX: 0, ParamEyeBallY: 0, ParamBrowLY: 0, ParamBrowRY: 0 };
-const MOODS = { smile: { ParamMouthForm: 1, ParamEyeLOpen: 0.6, ParamEyeROpen: 0.6 }, laugh: { ParamMouthForm: 1, ParamMouthOpenY: 1, ParamEyeLOpen: 0.6, ParamEyeROpen: 0.6 }, shut: { ParamEyeLOpen: 0, ParamEyeROpen: 0 } };
-let moodTimer;
-for (const b of document.querySelectorAll('[data-mood]')) b.onclick = () => {
-  if (!avatar) return;
-  clearTimeout(moodTimer); avatar.setTracking(null);
-  if (b.dataset.mood === 'wave') { setView('body'); avatar.wave(); return; }
-  avatar.setTracking({ params: { ...P0, ...MOODS[b.dataset.mood] }, pose: null });
-  moodTimer = setTimeout(() => avatar.setTracking(null), 1800);
-};
+for (const b of document.querySelectorAll('[data-act]')) b.onclick = () => { if (!avatar) return; if (['wave', 'hop', 'stretch'].includes(b.dataset.act)) setView('body'); avatar.play(b.dataset.act); };
 
 // ---- 改动 ----
 let settle;
@@ -141,7 +140,8 @@ function colorRow(c) {
 const color = (id) => colorRow(COLORS.find((c) => c.id === id));
 function pickRow(p) {
   const row = el('div', { className: 'picks', role: 'group', ariaLabel: p.label });
-  for (const [v, label] of p.options) { const b = el('button', { type: 'button', textContent: label, onclick: () => commit({ ...look, picks: { ...look.picks, [p.id]: v } }) }); b.setAttribute('aria-pressed', look.picks[p.id] === v); row.append(b); }
+  for (const [v, label] of p.options) { if (p.id === 'pose' && v === 'pocket' && look.picks.top !== 'hoodie') continue; // 只有卫衣身前有兜
+    const b = el('button', { type: 'button', textContent: label, onclick: () => commit({ ...look, picks: { ...look.picks, [p.id]: v } }) }); b.setAttribute('aria-pressed', look.picks[p.id] === v); row.append(b); }
   return [el('h3', { textContent: p.label }), row];
 }
 const pickOf = (id) => pickRow(PICKS.find((p) => p.id === id));
@@ -167,13 +167,13 @@ function saveNow() {
 let removed = null;
 function removeSave(i) { removed = { i, item: saves[i] }; if (writeSaves(saves.filter((_, k) => k !== i))) { renderTab(); toast('删掉了', 6000, '找回来', () => { const n = [...saves]; n.splice(removed.i, 0, removed.item); if (writeSaves(n)) renderTab(); }); } }
 
-/** 换风格、随机时画风不跟着变 */
-const keep = (l) => { l.picks.finish = look.picks.finish; return l; };
+/** 换风格、随机时，画风、头身比、姿势不跟着变 */
+const keep = (l, pose = look.picks.pose) => { Object.assign(l.picks, { finish: look.picks.finish, ratio: look.picks.ratio, pose }); return l; };
 const PAGES = {
   style: () => {
     const styles = el('div', { className: 'cards' }, ...STYLES.map((s) => card(s.label, styleThumbs && styleThumbs[s.id], () => { commit(keep(sanitizeLook(s.look))); setView('body'); })));
     const mine = el('div', { className: 'cards' }, el('div', { className: 'card add' }, el('button', { type: 'button', textContent: '＋ 存下现在的', onclick: saveNow, disabled: !avatar })), ...saves.map((s, i) => card(`角色 ${saves.length - i}`, s.img, () => { commit(s.look); setView('body'); }, () => removeSave(i))));
-    return [...pickOf('finish'), el('p', { className: 'note', textContent: '「动画」是平涂描边；「质感」多了柔和的投影、布料纹理和褶皱。' }), el('h3', { textContent: '一键风格' }), styles, el('h3', { textContent: '我的角色' }), mine, el('p', { className: 'note', textContent: '存在这个浏览器里。换电脑或发给别人，用下面的「分享码」。' })];
+    return [...pickOf('ratio'), ...pickOf('finish'), el('h3', { textContent: '一键风格' }), styles, ...pickOf('pose'), el('p', { className: 'note', textContent: '「自动」会看穿戴挑招牌姿势，过一会儿换一个，中间穿插小动作。' }), el('h3', { textContent: '我的角色' }), mine, el('p', { className: 'note', textContent: '存在这个浏览器里。换电脑或发给别人，用下面的「分享码」。' })];
   },
   face: () => [...slidersOf('face', (part) => (part === '眼睛' ? [...color('eye'), ...color('eye2')] : [])), ...accGrid('makeup', '点缀'), ...color('lip'), ...color('skin')],
   hair: () => [...pickOf('hairStyle'), ...slidersOf('hair').slice(1), ...accGrid('hair'), ...color('hair'), ...color('hairTip')],
@@ -228,7 +228,7 @@ function toast(text, ms = 3200, act, fn) {
   $('toast').classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').classList.remove('show'), ms); }
 $('random').onclick = () => { commit(keep(randomLook())); setView('body'); };
 $('undo').onclick = () => { look = undo.pop(); $('undo').disabled = !undo.length; show(false); renderTab(); };
-$('reset').onclick = () => { commit(defaultLook()); toast('已恢复原样，点「撤销」可以找回来'); };
+$('reset').onclick = () => { commit(freshLook()); toast('恢复成刚打开时的样子了，点「撤销」可以找回来'); };
 $('desk').onclick = async () => {
   const json = JSON.stringify(look); $('desk').disabled = true;
   try {

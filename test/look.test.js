@@ -81,3 +81,34 @@ test('只随机一页时别的不动；头顶大件只留一样', async () => {
   }
   assert.deepEqual(L.toggleAcc(['catEars', 'tail'], 'witch'), ['tail', 'witch']); assert.deepEqual(L.toggleAcc(['tail'], 'tail'), []);
 });
+
+test('头身比：「原样」什么都不改；Q 版头大、手脚短，和滑杆叠加', async () => {
+  const L = await mod, of = (ratio, sliders = {}) => L.shapeOf(L.sanitizeLook({ picks: { ratio }, sliders }));
+  for (const v of Object.values(L.bodyScales(of('real'))).flat()) near(v, 1, 1e-12);
+  const c = L.bodyScales(of('chibi')); assert.ok(c.head[0] > 1.15 && c.upperLeg[1] < 0.75 && c.upperArm[0] < 0.8);
+  assert.ok(L.bodyScales(of('chibi', { head: 1 })).head[0] > c.head[0]); assert.ok(L.bodyScales(of('chibi', { leg: 1 })).upperLeg[1] > c.upperLeg[1]);
+});
+test('动漫、Q 版比例叠上各种滑杆，脸也不会翻折', async () => {
+  const L = await mod; let seed = 21; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647, D = 0.001; let worst = 9, at = null;
+  for (let n = 0; n < 160; n++) {
+    const s = L.shapeOf(L.sanitizeLook({ picks: { ratio: n % 2 ? 'chibi' : 'anime' }, sliders: Object.fromEntries(L.SLIDERS.map((x) => [x.id, rnd() * 2 - 1])) }));
+    for (let x = 0; x < 0.1; x += 0.004) for (let y = 1.352; y < 1.55; y += 0.004) {
+      const f = (a, b) => L.warpFace(a, b, 0.06, s, '', []), o = f(x, y), r = f(x + D, y), t = f(x, y + D), j = ((r[0] - o[0]) * (t[1] - o[1]) - (r[1] - o[1]) * (t[0] - o[0])) / (D * D); if (j < worst) { worst = j; at = [n % 2 ? 'chibi' : 'anime', x.toFixed(3), y.toFixed(3)]; }
+    }
+  }
+  assert.ok(worst > 0.05, `最小 ${worst.toFixed(3)} 在 ${at}`);
+});
+test('头发剪短时，前面那缕往前伸的部分也按比例收回来；长发不变', async () => {
+  const L = await mod, z = L.defaultLook().sliders;
+  near(L.warpHairZ(1.1, 0.14, z), 0.14, 1e-12); near(L.warpHairZ(1.1, -0.1, { ...z, hairLen: -1 }), -0.1, 1e-12);
+  const short = L.warpHairZ(1.1, 0.14, { ...z, hairLen: -1 }); assert.ok(short < 0.1 && short > 0.07); near(L.warpHairZ(1.4399, 0.14, { ...z, hairLen: -1 }), 0.14, 1e-3, '接缝处连续');
+});
+test('新角色用新画风；旧存档、旧分享码打开还是原来的样子', async () => {
+  const L = await mod; const f = L.freshLook(); assert.deepEqual([f.picks.finish, f.picks.ratio, f.picks.pose], ['soft', 'anime', 'auto']); assert.deepEqual(L.sanitizeLook(f), f);
+  const old = L.sanitizeLook({ v: 1, picks: { top: 'hoodie' } }); assert.equal(old.picks.finish, 'toon'); assert.equal(old.picks.ratio, 'real'); assert.equal(old.picks.pose, 'auto');
+});
+
+test('Q 版的头不能大到吓人：任何内置风格下，身高都有头的 3.6 倍以上；动漫比例更修长', async () => {
+  const L = await mod, heads = (look) => { const b = L.bodyScales(L.shapeOf(look)), head = 0.25 * b.head[1]; return (0.101 * b.foot[1] + 0.767 * b.upperLeg[1] + 0.445 * b.spine[1] + 0.073 * b.neck[1] + head) / head; }; // 各段原长（米）× 缩放
+  for (const { id, look } of L.STYLES) for (const [ratio, lo, hi] of [['chibi', 3.6, 4.4], ['anime', 4.4, 5.8]]) { const l = L.sanitizeLook(look); l.picks.ratio = ratio; const n = heads(l); assert.ok(n > lo && n < hi, `${id} ${ratio} ${n.toFixed(2)} 头身`); }
+});

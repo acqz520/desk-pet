@@ -2,24 +2,28 @@
 <script type="importmap">{"imports":{"three":"../../node_modules/three/build/three.module.min.js","three/addons/":"../../node_modules/three/examples/jsm/","@pixiv/three-vrm":"../../node_modules/@pixiv/three-vrm/lib/three-vrm.module.min.js"}}</script>
 <script src="../../renderer/tracking/body-solver.js"></script><canvas id="c"></canvas>
 <script type="module">
-// 把每个滑杆推到两头、各种表情、极端动作、配饰、随机结果都拍下来拼图：demo/out/look-{face,body,mix}.jpg。命令：npm run character -- looks
+// 把每个滑杆推到两头、各种表情、极端动作、配饰、姿势、小动作、随机结果都拍下来拼图：demo/out/look-*.jpg。命令：npm run character -- looks
 import { createVrmAvatar } from '../../renderer/vrm-avatar.mjs';
 import { SLIDERS, PICKS, STYLES, ACCESSORIES, defaultLook, randomLook, sanitizeLook } from '../../renderer/look.mjs';
+import { POSES } from '../../renderer/pose.mjs';
+import { ACTS } from '../../renderer/motion.mjs';
 const W = 300, H = 380;
 const avatar = await createVrmAvatar({ canvas: document.getElementById('c'), url: '../../models/vrm/Pixiv.vrm', width: W, height: H, pixelRatio: 1 });
 const P0 = { ParamAngleX: 0, ParamAngleY: 0, ParamAngleZ: 0, ParamMouthForm: 0, ParamMouthOpenY: 0, ParamEyeLOpen: 1, ParamEyeROpen: 1, ParamEyeBallX: 0, ParamEyeBallY: 0, ParamBrowLY: 0, ParamBrowRY: 0 };
 const SHUT = { ParamEyeLOpen: 0, ParamEyeROpen: 0 }, LAUGH = { ParamMouthForm: 1, ParamMouthOpenY: 1, ParamEyeLOpen: 0.6, ParamEyeROpen: 0.6 };
 const look = (sliders = {}, colors = {}, acc = [], picks = {}) => { const l = defaultLook(); Object.assign(l.sliders, sliders); Object.assign(l.picks, picks); return { ...l, colors, acc }; };
 const times = [];
-function shot(l, { near, p, yaw = 0, pose } = {}) {
-  const t0 = performance.now(); avatar.setLook(l); times.push(performance.now() - t0);
+/** still：固定成哪个姿势，默认板正站着，衣服和体型才好比；null = 按穿戴摆招牌姿势 */
+function shot(l, { near, p, yaw = 0, pose, still = 'plain' } = {}) {
+  const t0 = performance.now(); avatar.setLook(l); times.push(performance.now() - t0); avatar.still(still);
   avatar.setTracking(near || p ? { params: { ...P0, ...p }, pose: null } : null);
   const solve = pose && pose(avatar);
-  avatar.setView(near ? { x: 0, y: avatar.rest.head[1] + 0.05, h: 0.42 * Math.max(1, 1 + 0.45 * l.sliders.head), yaw } : { ...avatar.fitView(), yaw });
+  avatar.setView(near ? { x: 0, y: avatar.rest.head[1] + 0.05, h: 0.42 * Math.max(1, avatar.headScale), yaw } : { ...avatar.fitView(), yaw });
   for (let i = 0; i < 40; i++) avatar.update(1 / 30);
   if (solve) solve();
   avatar.render(); return avatar.renderer.domElement;
 }
+const Q = (l, ratio = 'anime') => { const n = sanitizeLook(l); Object.assign(n.picks, { finish: 'soft', ratio }); return n; };
 const ONLY = new URLSearchParams(location.search).get('only'); // 几张图分开跑，互不等待
 async function sheet(name, cols, cells) {
   if (ONLY && !ONLY.split(',').includes(name)) return;
@@ -28,11 +32,22 @@ async function sheet(name, cols, cells) {
   cells.forEach(([label, l, o], i) => { const x = (i % cols) * W, y = Math.floor(i / cols) * H; g.drawImage(shot(l, o), x, y, W, H); g.fillText(label, x + 8, y + 24); });
   await fetch(`/__save?path=demo/out/look-${name}.jpg`, { method: 'POST', body: await new Promise((f) => c.toBlob(f, 'image/jpeg', 0.88)) });
 }
-const soft = (l) => ({ ...sanitizeLook(l), picks: { ...sanitizeLook(l).picks, finish: 'soft' } });
-// 画风来回切：切回动画后要和从没切过时一模一样，所以要赶在拍别的之前先测
+const soft = (l) => Q(l, 'real');
+// 画风来回切：切回平涂后要和从没切过时一模一样，所以要赶在拍别的之前先测
 const bytes = () => { avatar.render(); const g = avatar.renderer.getContext(), b = new Uint8Array(W * H * 4); g.readPixels(0, 0, W, H, g.RGBA, g.UNSIGNED_BYTE, b); return b; };
-const swap = () => { const A = sanitizeLook(STYLES[2].look), go = (l) => { avatar.setLook(l); avatar.settle(2); return bytes(); }; avatar.setView({ x: 0, y: avatar.rest.head[1], h: 0.5, yaw: 0 }); const a = go(A); go(soft(STYLES[1].look)); const b = go(A); let n = 0; for (let i = 0; i < a.length; i += 4) if (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) > 60) n++; return +(100 * n / (W * H)).toFixed(2); };
+const swap = () => { const A = sanitizeLook(STYLES[2].look), go = (l) => { avatar.setLook(l); avatar.still('plain'); avatar.update(1 / 30); avatar.settle(2); return bytes(); }; avatar.setView({ x: 0, y: avatar.rest.head[1], h: 0.5, yaw: 0 }); const a = go(A); go(soft(STYLES[1].look)); const b = go(A); let n = 0; for (let i = 0; i < a.length; i += 4) if (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) > 60) n++; return +(100 * n / (W * H)).toFixed(2); };
 const swapDiff = swap();
+// 网页刚打开、电脑卡住时，算出来的时间差可能是负数或很大；这之后表情数值仍要在 0~1，骨骼位置正常（出过一打开没有脸的问题）
+const hiccup = () => { avatar.setLook(sanitizeLook(STYLES[0].look)); let worst = 0; for (const dt of [-1.5, 1 / 60, -0.2, 1 / 60, 9, 1 / 60]) { avatar.update(dt); avatar.vrm.scene.traverse((o) => { for (const v of o.morphTargetInfluences || []) worst = Math.max(worst, Number.isFinite(v) ? Math.abs(v) : 1e9); }); const p = avatar.bonePosition('head'); if (!p.every(Number.isFinite) || Math.hypot(p[0], p[1] - 1.3, p[2]) > 0.6) worst = 1e9; } return worst; };
+const hiccupMax = hiccup();
+// 固定姿势时不眨眼；拍照前 wake() 一下，眨到一半的眼要睁开（不然照片、风格小图会拍到半闭眼）
+const shutEye = () => { let m = 0; avatar.vrm.scene.traverse((o) => { for (const [k, i] of Object.entries(o.morphTargetDictionary || {})) if (/EYE_Close(_[LR])?$/.test(k)) m = Math.max(m, o.morphTargetInfluences[i]); }); return m; };
+const eyes = () => {
+  avatar.setLook(Object.assign(sanitizeLook(STYLES[0].look))); avatar.still('plain'); let stare = 0; for (let i = 0; i < 240; i++) { avatar.update(1 / 30); stare = Math.max(stare, shutEye()); }
+  avatar.still('plain'); avatar.still(null); let n = 0; while (shutEye() < 0.5 && n++ < 900) avatar.update(1 / 60);
+  const mid = shutEye(); if (avatar.wake) avatar.wake(); avatar.update(1 / 60); return { stare: +stare.toFixed(2), mid: +mid.toFixed(2), wake: +shutEye().toFixed(2) };
+};
+const eyeCheck = eyes();
 const near = { near: true }, face = SLIDERS.filter((s) => s.group === 'face'), body = SLIDERS.filter((s) => s.group === 'body' || s.group === 'hair');
 await sheet('face', 8, [['原样', look(), near], ['原样闭眼', look(), { near, p: SHUT }], ...face.flatMap((s) => [[`${s.part}${s.label} ${s.lo}`, look({ [s.id]: -1 }), near], [`${s.part}${s.label} ${s.hi}`, look({ [s.id]: 1 }), near]])]);
 // 深蹲 + 弯手肘：直接转骨骼，看比例改了以后关节歪不歪
@@ -44,7 +59,8 @@ const squat = (a) => () => {
 const big = Object.fromEntries(['eyeSize', 'eyeOpen', 'eyeGap', 'eyeTilt', 'iris'].map((k) => [k, 1])), small = Object.fromEntries(['eyeSize', 'eyeOpen', 'eyeTilt', 'iris'].map((k) => [k, -1]));
 await sheet('body', 8, [['原样', look()], ...body.flatMap((s) => [[`${s.label} ${s.lo}`, look({ [s.id]: -1 })], [`${s.label} ${s.hi}`, look({ [s.id]: 1 })]]), ['原样侧面', look(), { yaw: 60 }],
   ['大头短腿', look({ head: 1, leg: -1, arm: -1, hairLen: -1 })], ['大头短腿 深蹲', look({ head: 1, leg: -1, arm: -1, hairLen: -1 }), { pose: squat, yaw: 30 }], ['胖长腿 深蹲', look({ build: 1, leg: 1, arm: 1 }), { pose: squat, yaw: 30 }],
-  ['大眼 闭眼', look(big), { near, p: SHUT }], ['大眼 大笑', look(big), { near, p: LAUGH }], ['小眼 闭眼', look(small), { near, p: SHUT }], ['大嘴尖下巴 大笑', look({ mouthSize: 1, chinSharp: 1, chinLen: 1 }), { near, p: LAUGH }]]);
+  ['大眼 闭眼', look(big), { near, p: SHUT }], ['大眼 大笑', look(big), { near, p: LAUGH }], ['小眼 闭眼', look(small), { near, p: SHUT }], ['大嘴尖下巴 大笑', look({ mouthSize: 1, chinSharp: 1, chinLen: 1 }), { near, p: LAUGH }],
+  ...['anime', 'chibi'].flatMap((r) => { const n = r === 'anime' ? '动漫' : 'Q 版', of = (o) => Q(look(o), r); return [[n, of()], [`${n} 侧面`, of(), { yaw: 60 }], [`${n} 脸`, of(), near], [`${n} 大眼闭眼`, of(big), { near, p: SHUT }], [`${n} 深蹲`, of({ hairLen: -1 }), { pose: squat, yaw: 30 }], [`${n} 头最大腿最短`, of({ head: 1, leg: -1, arm: -1 })], [`${n} 头最小腿最长`, of({ head: -1, leg: 1, arm: 1 })], [`${n} 胖 尖下巴`, of({ build: 1, chinSharp: 1, chinLen: 1, cheek: 1 }), near]]; })]);
 // 衣服：正面、侧后面、大动作（一腿高抬 + 双手举起）、胖体型
 const kick = (a) => () => { for (let i = 1; i <= 12; i++) kickTo(a, i / 12); a.settle(1.2); }; // 逐帧抬起来，裙子才有机会让开
 const kickTo = (a, t) => { const n = a.node, set = (k, x, y, z) => n[k].rotation.set(x * t, y * t, (/Arm/.test(k) ? z * t - (/UpperArm/.test(k) ? Math.sign(z) * 1.25 * (1 - t) : 0) : z * t), 'YXZ'); set('leftUpperLeg', -1.3, 0, 0.1); set('leftLowerLeg', 1.2, 0, 0); set('rightUpperLeg', 0.15, 0, -0.1); set('leftUpperArm', 0, 0, 0.9); set('rightUpperArm', 0, 0, -0.9); set('leftLowerArm', 0, 0, 0.5); set('rightLowerArm', 0, 0, -0.5); a.settle(1 / 30); };
@@ -58,14 +74,30 @@ await sheet('wear', 8, wear);
 await sheet('style', 8, [...STYLES.map((s) => [s.label, sanitizeLook(s.look)]), ...STYLES.map((s) => [s.label, sanitizeLook(s.look), near]), ...STYLES.map((s) => [`${s.label} 背`, sanitizeLook(s.look), { yaw: 155 }]),
   ...['stripe', 'dot', 'plaid', 'heart', 'star'].map((k) => [`花纹 ${k}`, look({ hairLen: -1 }, W1, [], { topPattern: k, bottom: 'skirt', bottomPattern: k })]), ...['heart', 'cat', 'text'].map((k) => [`图案 ${k}`, { ...look({ hairLen: -1 }, W1, [], { print: k }), text: '你好 Hi' }]),
   ...['twin', 'pony', 'bun'].flatMap((k) => [[`发型 ${k}`, look({}, { hair: '#e8c37a', hairTip: '#f2a7b8' }, ['ahoge'], { hairStyle: k })], [`发型 ${k} 背`, look({}, { hair: '#e8c37a' }, ['ahoge'], { hairStyle: k }), { near, yaw: 150 }]]), ['丸子 猫耳', look({}, {}, ['catEars'], { hairStyle: 'bun' }), near], ['丸子 角', look({}, {}, ['horns'], { hairStyle: 'bun' }), near], ['渐变 异瞳 妆', look({ blush: 1 }, { hair: '#e8c37a', hairTip: '#7fd1b9', eye: '#3f86d6', eye2: '#e0a52c', lip: '#d8435a' }, ['freckles', 'mole', 'sticker']), near], ['深肤色 胡须', look({ blush: 1 }, { skin: '#7d5138', lip: '#d8435a' }, ['whiskers', 'sticker']), near]]);
-// 质感画风：同一身衣服，动画和质感挨着放
-await sheet('soft', 8, [...STYLES.flatMap((s) => [[s.label, sanitizeLook(s.look)], [`${s.label} 质感`, soft(s.look)]]), ...STYLES.flatMap((s) => [[s.label, sanitizeLook(s.look), near], [`${s.label} 质感`, soft(s.look), near]]),
-  ...['tee', 'turtle', 'hoodie', 'jacket', 'skirt', 'midi', 'pants', 'boots'].map((k) => { const p = PICKS.find((x) => x.options.some((o) => o[0] === k) && x.id !== 'finish'); return [`${k} 抬腿`, soft(look({ hairLen: -1 }, W1, [], { [p.id]: k })), { pose: kick, yaw: 25 }]; }),
+// 画风：同一身衣服，平涂和插画挨着放（上次改画风，测试全过却更难看，就是没这样并排看脸）
+await sheet('soft', 8, [...STYLES.flatMap((s) => [[`${s.label} 平涂`, sanitizeLook(s.look), near], [`${s.label} 插画`, soft(s.look), near]]),
+  ...['tee', 'turtle', 'hoodie', 'jacket', 'skirt', 'midi', 'pants', 'boots'].map((k) => { const p = PICKS.find((x) => x.group === 'wear' && x.options.some((o) => o[0] === k)); return [`${k} 抬腿`, soft(look({ hairLen: -1 }, W1, [], { [p.id]: k })), { pose: kick, yaw: 25 }]; }),
   ['深肤色', soft(look({ blush: 1 }, { skin: '#7d5138', hair: '#2b2430' })), near], ['原色', soft(look()), near], ['侧面', soft(look()), { near, yaw: 60 }], ['背面', soft(look({}, W1)), { yaw: 160 }]]);
+// 平时实际看到的样子：招牌姿势，动漫和 Q 版，正面、斜侧、背面
+await sheet('show', 8, ['anime', 'chibi'].flatMap((r) => [0, 50, 160].flatMap((yaw) => STYLES.map((s) => [`${s.label} ${r === 'anime' ? '动漫' : 'Q 版'}`, Q(s.look, r), { still: null, yaw }]))));
+const base = STYLES.find((s) => s.id === 'school').look, boots = STYLES.find((s) => s.id === 'winter').look;
+await sheet('pose', 9, [[base, 'anime'], [base, 'chibi'], [boots, 'chibi']].flatMap(([l, r]) => Object.keys(POSES).map((k) => [k, Q(l, r), { still: k }])));
+// 小动作：每个动作按时间等分抽 6 格
+if (!ONLY || ONLY.split(',').includes('act')) {
+  const cells = [];
+  for (const r of ['anime', 'chibi']) for (const id of Object.keys(ACTS)) {
+    const l = Q(base, r); l.picks.pose = 'stand'; avatar.setLook(l); avatar.still(null); for (let i = 0; i < 20; i++) avatar.update(1 / 30);
+    avatar.play(id); const frames = []; while (avatar.acting === id && frames.length < 200) { avatar.update(1 / 30); avatar.setView({ ...avatar.fitView(), yaw: 0 }); avatar.render(); const c = document.createElement('canvas'); c.width = W / 2; c.height = H / 2; c.getContext('2d').drawImage(avatar.renderer.domElement, 0, 0, W / 2, H / 2); frames.push(c); }
+    for (let k = 0; k < 6; k++) cells.push([k ? '' : `${id} ${r === 'anime' ? '动漫' : 'Q 版'}`, frames[Math.round((k + 0.6) / 6 * (frames.length - 1))]]);
+  }
+  const c = document.createElement('canvas'), cols = 18, w = W / 2, h = H / 2; c.width = w * cols; c.height = h * Math.ceil(cells.length / cols); const g = c.getContext('2d'); g.fillStyle = '#e9e4f5'; g.fillRect(0, 0, c.width, c.height); g.font = '700 15px sans-serif'; g.fillStyle = '#c00';
+  cells.forEach(([label, f], i) => { const x = (i % cols) * w, y = Math.floor(i / cols) * h; g.drawImage(f, x, y); g.fillText(label, x + 4, y + 16); });
+  await fetch('/__save?path=demo/out/look-act.jpg', { method: 'POST', body: await new Promise((f) => c.toBlob(f, 'image/jpeg', 0.88)) });
+}
 await sheet('combo', 6, [['长裤 长靴', { bottom: 'pants', shoes: 'boots' }], ['阔腿裤 长靴', { bottom: 'wide', shoes: 'boots' }], ['百褶裙 围裙', { bottom: 'skirt', outer: 'apron' }], ['连衣裙 围裙', { bottom: 'dress', outer: 'apron' }], ['长裙 围裙', { bottom: 'midi', outer: 'apron' }], ['百褶裙 毛衣 外套', { bottom: 'skirt', top: 'turtle', outer: 'jacket' }]].flatMap(([n, p]) => [[n, look({ hairLen: -1 }, W1, [], p)], [`${n} 抬腿`, look({ hairLen: -1 }, W1, [], p), { pose: kick, yaw: 25 }]]));
 let seed = 20; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 const rl = Array.from({ length: 8 }, () => randomLook(rnd));
 await sheet('mix', 8, [...ACCESSORIES.filter((a) => a.part !== 'makeup').map((a) => [a.label, look({}, {}, [a.id]), ['tail', 'wings', 'backpack'].includes(a.id) ? { yaw: 150 } : ['witch', 'bunnyEars', 'halo', 'scarf'].includes(a.id) ? {} : near]), ['眼镜侧面', look({}, {}, ['glasses', 'catEars']), { near, yaw: 50 }], ...rl.map((l, i) => [`随机 ${i + 1}`, l]), ...rl.map((l, i) => [`随机 ${i + 1}`, l, near])]);
 const l1 = performance.now(); for (let i = 0; i < 10; i++) avatar.setLook(look({ eyeSize: i / 10 }), { live: true });
-window.report = { swap: swapDiff,  liveMs: +((performance.now() - l1) / 10).toFixed(1), fullMs: +(times.reduce((a, b) => a + b) / times.length).toFixed(1), shots: times.length };
+window.report = { swap: swapDiff, hiccup: hiccupMax, eyes: eyeCheck, liveMs: +((performance.now() - l1) / 10).toFixed(1), fullMs: +(times.reduce((a, b) => a + b, 0) / Math.max(1, times.length)).toFixed(1), shots: times.length };
 </script>

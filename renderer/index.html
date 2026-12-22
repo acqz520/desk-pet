@@ -7,8 +7,8 @@
     html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; user-select: none; }
     canvas { display: block; }
     #bubble {
-      position: absolute; left: 50%; top: 12px; transform: translateX(-50%);
-      max-width: 260px; padding: 8px 14px; border-radius: 14px;
+      position: absolute; left: 0; right: 0; top: 12px; margin: 0 auto; width: fit-content; /* 用 left:50% 居中的话最宽只能到半个窗口 */
+      max-width: min(260px, calc(100% - 24px)); box-sizing: border-box; padding: 8px 14px; border-radius: 14px;
       background: rgba(255, 255, 255, 0.95); color: #333;
       font: 14px/1.5 -apple-system, "PingFang SC", sans-serif;
       box-shadow: 0 2px 10px rgba(0, 0, 0, 0.15);

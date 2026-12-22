@@ -5,9 +5,9 @@ const STEP = 1 / 90, ITER = 6;
 
 /**
  * rows × cols 个质点，按行存放，第 0 行在腰上；closed：一圈首尾相连（裙子），否则是一片（围裙）。
- * rest：质点在 T 字姿势下的位置；margin：布离腿表面的距离。
+ * rest：质点在 T 字姿势下的位置；margin：布离腿表面的距离；lift：跳起、落地时裙摆最多往上掀自身长度的几分之几。
  */
-export function createCloth({ rows, cols, closed, rest, margin = 0.006 }) {
+export function createCloth({ rows, cols, closed, rest, margin = 0.006, lift = 0.13 }) {
   const n = rows * cols, goal = new Float32Array(n * 3), pos = new Float32Array(n * 3), prev = new Float32Array(n * 3);
   const links = []; // [a, b, 长度, 允许缩短]
   const len = (a, b) => Math.hypot(rest[a * 3] - rest[b * 3], rest[a * 3 + 1] - rest[b * 3 + 1], rest[a * 3 + 2] - rest[b * 3 + 2]);
@@ -22,6 +22,7 @@ export function createCloth({ rows, cols, closed, rest, margin = 0.006 }) {
   }
   }
   relink();
+  let limit = lift; // 腿抬起来时裙子得跟着抬，按大腿抬了多高放宽
   const pinned = 2 * cols; // 裙腰两行跟着胯走
   // 越靠下越软：裙腰有腰头撑着，裙摆自由
   const stiff = Array.from({ length: rows }, (_, r) => 0.055 * (1 - r / (rows - 1)) ** 2 + 0.0045);
@@ -46,7 +47,7 @@ export function createCloth({ rows, cols, closed, rest, margin = 0.006 }) {
     time += STEP;
     const g = 9.8 * STEP * STEP;
     for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
-      const i = r * cols + c, k = i * 3;
+      const i = r * cols + c, k = i * 3, hang = rest[c * 3 + 1] - rest[k + 1];
       if (i < pinned) { for (let j = 0; j < 3; j++) { prev[k + j] = pos[k + j]; pos[k + j] = goal[k + j]; } continue; }
       const s = stiff[r], breeze = Math.sin(time * 1.3 + c * 0.35) * Math.sin(time * 0.47 + r) * 4e-6 * r;
       for (let j = 0; j < 3; j++) {
@@ -54,6 +55,7 @@ export function createCloth({ rows, cols, closed, rest, margin = 0.006 }) {
         prev[k + j] = pos[k + j];
         pos[k + j] += Math.max(-0.05, Math.min(0.05, v)) + (goal[k + j] - pos[k + j]) * s + (j === 1 ? -g * 0.12 : breeze); // 裙撑抵掉大部分重力
       }
+      if (pos[k + 1] > goal[k + 1] + hang * limit) prev[k + 1] = pos[k + 1] = goal[k + 1] + hang * limit;
     }
     for (let it = 0; it < ITER; it++) {
       for (const [a, b, L, slack] of links) {
@@ -69,8 +71,9 @@ export function createCloth({ rows, cols, closed, rest, margin = 0.006 }) {
   }
   return {
     pos, goal, relink,
-    /** matrix：胯的蒙皮矩阵；caps：[{ a, b, ra, rb }] 腿的胶囊 */
+    /** matrix：胯的蒙皮矩阵；caps：[{ a, b, ra, rb, thigh }] 腿的胶囊，小腿标 thigh: false（往后翘小腿时裙子不该跟着掀） */
     step(dt, matrix, caps) {
+      limit = lift + 1.3 * Math.max(0, ...caps.filter((c) => c.thigh !== false).map((c) => 1 - (c.a[1] - c.b[1]) / (Math.hypot(...c.a.map((v, i) => v - c.b[i])) || 1)));
       for (let i = 0; i < n; i++) at(matrix, rest[i * 3], rest[i * 3 + 1], rest[i * 3 + 2], goal, i * 3);
       if (!ready) { pos.set(goal); prev.set(goal); ready = true; }
       left = Math.min(left + dt, 0.1);

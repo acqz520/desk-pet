@@ -6,9 +6,10 @@
   const modelUrl = params.get('model') || '../models/Hiyori/Hiyori.model3.json';
 
   const LINES = [
-    '今天也辛苦啦～', '要不要起来喝口水？', '别摸头啦！', '代码写完了吗？',
+    '今天也辛苦啦～', '要不要起来喝口水？', '代码写完了吗？',
     '记得提交哦', '我在这儿陪着你', '休息五分钟吧', '嘿嘿',
   ];
+  const PAT_LINES = ['嘿嘿……', '再摸一下嘛～', '头发要乱啦', '别摸头啦！'], POUT_LINES = ['哼，不理你了！', '戳够了没有！'];
 
   const canvas = document.getElementById('stage');
   const bubble = document.getElementById('bubble');
@@ -19,13 +20,15 @@
   // ---- 3D 角色 ----
   async function setup3d() {
     const { createVrmAvatar } = await import('./vrm-avatar.mjs');
+    const { freshLook } = await import('./look.mjs');
     avatar = await createVrmAvatar({ canvas, url: modelUrl, width: innerWidth, height: innerHeight });
+    const wear = (look) => { if (params.get('ratio')) look = { ...look, picks: { ...look.picks, ratio: params.get('ratio') } }; avatar.setLook(look); avatar.setView(avatar.fitView()); };
+    if (avatar.customizable) wear(freshLook());
     if (params.get('look')) {
       try {
         const res = await fetch(params.get('look'));
         if (!res.ok) throw new Error(`读不到捏脸数据（${res.status}）`);
-        avatar.setLook(await res.json());
-        avatar.setView(avatar.fitView());
+        wear(await res.json());
       } catch (err) { console.error('[desk-pet] 捏脸数据没用上，显示原来的样子', err); }
     }
     window.addEventListener('resize', () => avatar.resize(innerWidth, innerHeight));
@@ -84,7 +87,12 @@
     if (is3d) avatar.setFocus((x - innerWidth / 2) / 500, (y - innerHeight * 0.2) / 400);
     else model.focus(x, y);
   }
-  if (pet) pet.onCursor(({ x, y }) => lookAtCursor(x, y));
+  let lastX = null; // 拖着走时按鼠标在屏幕上的速度让她晃
+  if (pet) pet.onCursor(({ x, y, sx }) => {
+    lookAtCursor(x, y);
+    if (is3d && down && down.dragging && lastX !== null) avatar.drag(((sx - lastX) * 30 * avatar.metersPerPoint));
+    lastX = sx;
+  });
   else window.addEventListener('mousemove', (e) => lookAtCursor(e.clientX, e.clientY));
 
   // ---- 鼠标是否落在角色的不透明像素上 ----
@@ -93,7 +101,7 @@
   function overModel(x, y) {
     const r = is3d ? avatar.renderer.getPixelRatio() : app.renderer.resolution;
     gl.readPixels(Math.floor(x * r), Math.floor(canvas.height - y * r), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
-    return px[3] > 10;
+    return px[3] > (is3d ? 180 : 10); // 3D 脚下的影子是半透明的，点到影子不算点到她
   }
 
   // ---- 穿透、拖动、点击 ----
@@ -104,6 +112,7 @@
       if (!down.dragging && Math.hypot(e.screenX - down.x, e.screenY - down.y) > 4) {
         down.dragging = true;
         if (pet) pet.dragStart();
+        if (is3d && !faceParams) avatar.hold(true);
       }
       return;
     }
@@ -122,7 +131,7 @@
     if (!down) return;
     const wasDrag = down.dragging;
     down = null;
-    if (wasDrag) { if (pet) pet.dragEnd(); return; }
+    if (wasDrag) { if (pet) pet.dragEnd(); if (is3d) avatar.hold(false); return; }
     onTap(e.clientX, e.clientY);
   });
 
@@ -137,15 +146,21 @@
     wheelAcc = 0;
   }, { passive: false });
 
+  const pick = (list) => list[Math.floor(Math.random() * list.length)];
+  let taps = [], lastReact = '';
   function onTap(x, y) {
-    const relY = is3d ? y / innerHeight + 0.02 : (y - model.y) / (model.height || 1);
-    if (relY < 0.25) {
-      say('别摸头啦！');
-    } else {
-      say(LINES[Math.floor(Math.random() * LINES.length)]);
+    if (!is3d) {
+      say((y - model.y) / (model.height || 1) < 0.25 ? pick(PAT_LINES) : pick(LINES));
+      model.motion('TapBody', undefined, PIXI.live2d.MotionPriority.FORCE);
+      return;
     }
-    if (is3d) avatar.wave();
-    else model.motion('TapBody', undefined, PIXI.live2d.MotionPriority.FORCE);
+    if (faceParams) { say(pick(LINES)); return; } // 面捕时动作由你来做
+    if (avatar.acting === 'pout') return; // 正生气呢
+    const now = performance.now(); taps = [...taps.filter((t) => now - t < 3000), now];
+    if (taps.length >= 6) { taps = []; avatar.play('pout'); say(pick(POUT_LINES)); return; } // 三秒内连戳六下
+    if (avatar.partAt(x / innerWidth, y / innerHeight) === 'head') { avatar.play('pat'); say(pick(PAT_LINES)); return; }
+    lastReact = pick(['wave', 'hop', 'heart', 'peace'].filter((a) => a !== lastReact)); // 不连着做同一个
+    avatar.play(lastReact); say(pick(LINES));
   }
 
   // ---- 面捕 ----

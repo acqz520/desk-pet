@@ -1,6 +1,6 @@
 // 衣橱：衣服不是现成素材，是从身体和 T 恤的网格裁剪、往外撑出来的，裙子和披肩按身体尺寸生成。
 // 全部在 T 字姿势的原始尺寸下建，带骨骼权重；体型变形和动作由 vrm-custom.mjs / 骨架统一处理，所以衣服天生合身。
-// 网格格式 M：{ v: [{ x,y,z, nx,ny,nz, u,t, w: [[骨骼序号, 权重], ...] }], f: [a,b,c, ...] }
+// 网格格式 M：{ v: [{ x,y,z, nx,ny,nz, u,t, w: [[骨骼序号, 权重], ...], k 画深一点（负数，褶子用） }], f: [a,b,c, ...] }
 import * as THREE from 'three';
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -9,7 +9,7 @@ const mix = (a, b, t) => a + (b - a) * t;
 
 // ---- 网格工具 ----
 const mixV = (a, b, t) => {
-  const o = {}; for (const k of ['x', 'y', 'z', 'nx', 'ny', 'nz', 'u', 't']) o[k] = mix(a[k], b[k], t);
+  const o = {}; for (const k of ['x', 'y', 'z', 'nx', 'ny', 'nz', 'u', 't']) o[k] = mix(a[k], b[k], t); if (a.k || b.k) o.k = mix(a.k || 0, b.k || 0, t);
   const m = new Map(); for (const [j, w] of a.w) m.set(j, w * (1 - t)); for (const [j, w] of b.w) m.set(j, (m.get(j) || 0) + w * t);
   o.w = [...m].filter((e) => e[1] > 1e-4).sort((p, q) => q[1] - p[1]).slice(0, 4);
   return o;
@@ -57,12 +57,12 @@ function fromGeometry(geo, matrix, w) {
   return { v, f };
 }
 const at = (x, y, z, rx = 0, ry = 0, rz = 0, sx = 1, sy = sx, sz = sx) => new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)), new THREE.Vector3(sx, sy, sz));
-/** 一圈圈截面连成的面（裙子、披肩）：ring(行 0..1, 角度) → [x,y,z]，角度 0 = 正前方，往角色左手边增加 */
+/** 一圈圈截面连成的面（裙子、披肩）：ring(行 0..1, 角度) → [x,y,z, 画深多少]，角度 0 = 正前方，往角色左手边增加 */
 function loft(rows, segs, ring, weight, tile) {
   const v = [], f = [];
   for (let r = 0; r <= rows; r++) for (let s = 0; s <= segs; s++) {
-    const a = (s / segs) * Math.PI * 2, [x, y, z] = ring(r / rows, a);
-    v.push({ x, y, z, nx: 0, ny: 0, nz: 1, u: (s / segs) * tile[0], t: (r / rows) * tile[1], w: weight(x, y, z) });
+    const a = (s / segs) * Math.PI * 2, [x, y, z, k = 0] = ring(r / rows, a);
+    v.push({ x, y, z, k, nx: 0, ny: 0, nz: 1, u: (s / segs) * tile[0], t: (r / rows) * tile[1], w: weight(x, y, z) });
   }
   for (let r = 0; r < rows; r++) for (let s = 0; s < segs; s++) { const a = r * (segs + 1) + s, b = a + segs + 1; f.push(a, b, a + 1, b, b + 1, a + 1); }
   return Object.assign(smoothNormals({ v, f }), { grid: { rows, segs } }); // grid：可以交给布料模拟
@@ -72,8 +72,8 @@ function loft(rows, segs, ring, weight, tile) {
 const ARM = { y: 1.274, z: -0.026 }; // 手臂中轴
 const TILE = 0.1; // 花纹一格 10 厘米
 
-/** src(kind)：'body' | 'top' | 'bottom' | 'shoes' → 原始网格 M；bone(name) → 骨骼序号 */
-export function createWardrobe({ src, bone }) {
+/** src(kind)：'body' | 'top' | 'bottom' | 'shoes' → 原始网格 M；bone(name) → 骨骼序号；seg(序号) → 属于哪一段身体 */
+export function createWardrobe({ src, bone, seg }) {
   const cache = new Map();
   const once = (k, fn) => { if (!cache.has(k)) cache.set(k, fn()); return cache.get(k); };
   const body = () => once('body', () => smoothNormals(src('body')));
@@ -101,11 +101,13 @@ export function createWardrobe({ src, bone }) {
       return [mix(out[0], x, k), p.y, mix(out[2], cz + dz * R, k)];
     }), (p) => [legAngle(p) * 0.9, -p.y / TILE]));
   };
+  /** 袖子跟小臂走，不跟手：手腕处的皮肤大半跟着手（含手腕的辅助骨），照搬的话一弯手腕、一变 Q 版袖子就和袖口脱开 */
+  const onArm = (M) => ({ v: M.v.map((p) => ({ ...p, w: p.w.map(([j, w]) => { const s = seg(j); return [s === 'leftHand' ? B('leftLowerArm') : s === 'rightHand' ? B('rightLowerArm') : j, w]; }) })), f: M.f });
   /** 袖子：从 T 恤袖口里面接出来到手腕 */
-  const sleeves = (from, to, gap, R) => smoothNormals(uv(move(clip(clip(body(), (p) => Math.abs(p.x) - from), (p) => to - Math.abs(p.x)), (p) => {
+  const sleeves = (from, to, gap, R) => onArm(smoothNormals(uv(move(clip(clip(body(), (p) => Math.abs(p.x) - from), (p) => to - Math.abs(p.x)), (p) => {
     const dy = p.y - ARM.y, dz = p.z - ARM.z, r = Math.hypot(dy, dz) || 1e-6, k = Math.max(r + gap, R(Math.abs(p.x))) / r, e = 1 - 0.2 * ramp(0.42, 0.26, Math.abs(p.x)); // 靠肩处压扁一点，和 T 恤袖子接上
     return [p.x, ARM.y - 0.006 * ramp(0.42, 0.26, Math.abs(p.x)) + dy * k, ARM.z + dz * k * e];
-  }), (p) => [Math.atan2(p.y - ARM.y, p.z - ARM.z) * 0.6, Math.abs(p.x) / TILE]));
+  }), (p) => [Math.atan2(p.y - ARM.y, p.z - ARM.z) * 0.6, Math.abs(p.x) / TILE])));
   const cuffs = (x, r, w = 0.022) => join(...[1, -1].map((s) => fromGeometry(new THREE.CylinderGeometry(r, r, w, 28, 1, true), at(s * x, ARM.y, ARM.z, 0, 0, Math.PI / 2), [[B(s > 0 ? 'leftLowerArm' : 'rightLowerArm'), 1]])));
 
   /** 塞进裙腰：腰以上逐渐收拢，腰以下剪掉 */
@@ -119,6 +121,11 @@ export function createWardrobe({ src, bone }) {
   /** 穿在裙子外面：下摆放宽，罩住裙腰 */
   const loosen = (M) => move(M, (p) => { const k = Math.abs(p.x) > 0.2 || p.y > 1.1 ? 1 : 1 + 0.2 * ramp(1.05, 0.88, p.y); return [p.x * k, p.y, p.z * (k + (k - 1) * 0.6)]; });
 
+  /** 穿着外套时，里衬只留看得见的：前襟、领口、袖口、下摆。盖住的不裁掉，一抬手就从外套里戳出来 */
+  const seen = (p) => { const x = Math.abs(p.x); return Math.max(p.z > 0 ? 0.075 + Math.max(0, 1.0 - p.y) * 0.12 - x : -1, Math.min(p.y - 1.262, 0.12 - x), x - 0.45, Math.min(0.9 - p.y, 0.3 - x)); };
+  const slim = (p) => { const y = p.y - ARM.y, z = p.z - ARM.z, k = Math.abs(p.x) > 0.45 ? Math.min(1, 0.044 / (Math.hypot(y, z) || 1)) : 1; return [p.x, ARM.y + y * k, ARM.z + z * k]; }; // 袖口收进外套袖口里
+  const lining = (alter) => { const fn = (M) => move(clip(alter ? alter(M) : M, seen), slim); Object.defineProperty(fn, 'name', { value: `${alter ? alter.name : ''}+lining` }); return fn; }; // 名字是缓存的键
+
   /** 围裙罩在裙子外面：越往下越放宽 */
   const widen = (M) => move(M, (p) => { const k = 1 + 0.24 * ramp(0.95, 0.62, p.y); return [p.x * k, p.y, p.z * k]; });
 
@@ -129,8 +136,10 @@ export function createWardrobe({ src, bone }) {
   const skirt = (hem, flare, pleats) => loft(22, 144, (r, a) => {
     const y = mix(WAIST.y, hem, r), h = ramp(0.985, 0.86, y), d = Math.max(0, 0.87 - y);
     const pl = pleats ? (Math.abs(((a / (Math.PI * 2)) * pleats) % 1 - 0.5) - 0.25) * 0.05 * ramp(0.95, 0.72, y) : Math.sin(a * 9) * 0.006 * ramp(0.8, 0.45, y);
+    // 褶子：每个褶从折线处往一侧由深到浅，正面看也有一条条的线；没有褶的长裙只有柔和的起伏
+    const ph = pleats ? ((a / (Math.PI * 2)) * pleats + 0.5) % 1 : 0, ink = pleats ? -0.5 * Math.max(0, 1 - ph / 0.62) * ramp(0.975, 0.9, y) : -0.13 * (0.5 - 0.5 * Math.sin(a * 9)) ** 1.5 * ramp(0.86, 0.5, y);
     const rx = mix(WAIST.rx, 0.176, h) + d * flare + pl, rz = mix(WAIST.rz, 0.138, h) + d * flare * 1.05 + pl, cz = mix(WAIST.cz, 0.002, h);
-    return [Math.sin(a) * rx, y, cz + Math.cos(a) * rz];
+    return [Math.sin(a) * rx, y, cz + Math.cos(a) * rz, ink];
   }, hipW, [12, (WAIST.y - hem) / TILE]);
   const waistband = () => loft(2, 72, (r, a) => [Math.sin(a) * (WAIST.rx + 0.002), WAIST.y + 0.006 - r * 0.03, WAIST.cz - 0.002 + Math.cos(a) * (WAIST.rz + 0.004 + r * 0.004)], hipW, [12, 0.3]);
 
@@ -147,20 +156,23 @@ export function createWardrobe({ src, bone }) {
     ],
     hoodie: () => [
       { m: push(clip(tee(), (p) => 0.262 - Math.abs(p.x)), 0.007), base: 'top' }, { m: sleeves(0.2, 0.52, 0.01, (x) => mix(0.074, 0.051, ramp(0.24, 0.52, x))) }, { m: cuffs(0.524, 0.041, 0.03), dark: 0.9 }, { m: hood(), dark: 0.95 },
-      { m: join(...[1, -1].map((s) => fromGeometry(new THREE.CapsuleGeometry(0.0032, 0.085, 4, 10), at(s * 0.028, 1.205, 0.139, -0.12, 0, s * 0.06), up()))), color: '#ffffff' },
+      { m: join(...[1, -1].map((s) => fromGeometry(new THREE.CapsuleGeometry(0.0032, 0.085, 4, 10), at(s * 0.028, 1.205, 0.139, -0.12, 0, s * 0.06), up()))), color: '#ffffff', plain: true }, // 胸前有图案时不画抽绳，不然压在图案上
     ],
     sailor: () => {
-      const T = subdivide(push(tee(), 0.005));
-      const lapel = clip(clip(T, (p) => (p.z > 0 ? 1 : -1) * 1 + (p.y > 1.285 ? 1.1 : 0)), (p) => { const x = Math.abs(p.x), k = p.y - 1.155; return p.y > 1.285 && p.z < 0.02 ? 0.118 - x : Math.min(x - k * 0.34, 0.03 + k * 0.62 - x, k, 0.118 - x); });
-      const back = clip(T, (p) => (p.z < 0 ? Math.min(0.105 - Math.abs(p.x), p.y - 1.165) : -1));
-      return [{ m: tee(), base: 'top' }, { m: join(lapel, back), slot: 'pattern', fallback: '#2f4a7a' }, { m: bowTie(1.158, 0.136, 1.15), slot: 'acc', fallback: '#d9483b' }];
+      const flap = (p) => { const x = Math.abs(p.x), k = p.y - 1.155; return p.y > 1.285 && p.z < 0.02 ? 0.118 - x : Math.min(x - k * 0.34, 0.03 + k * 0.62 - x, k, 0.118 - x); };
+      const rear = (p) => (p.z < 0 ? Math.min(0.105 - Math.abs(p.x), p.y - 1.165) : -1), half = (M) => clip(M, (p) => (p.z > 0 ? 1 : -1) * 1 + (p.y > 1.285 ? 1.1 : 0));
+      const T = subdivide(push(tee(), 0.005)), lapel = clip(half(T), flap), back = clip(T, rear);
+      // 领子沿外缘的白边
+      const U = subdivide(subdivide(push(tee(), 0.0066))), edge = (p) => { const x = Math.abs(p.x), k = p.y - 1.155; return p.y > 1.285 && p.z < 0.02 ? 0.118 - x : Math.min(0.03 + k * 0.62 - x, 0.118 - x); }, band = (M, f) => clip(clip(M, (p) => f(p) - 0.008), (p) => 0.0135 - f(p));
+      const piping = join(clip(band(half(U), edge), (p) => flap(p) - 0.004), band(U, rear));
+      return [{ m: tee(), base: 'top' }, { m: join(lapel, back), slot: 'pattern', fallback: '#2f4a7a' }, { m: piping, color: '#ffffff', line: false }, { m: bowTie(1.158, 0.136, 1.15), slot: 'acc', fallback: '#d9483b' }];
     },
     shorts: () => [{ m: smoothNormals(src('bottom')), base: 'bottom' }],
-    pants: () => [{ m: legShell(1.0, 0.09, (p) => 0.007 + 0.003 * ramp(0.7, 0.9, p.y), (y) => mix(0.05, 0.08, ramp(0.1, 0.8, y))) }],
-    wide: () => [{ m: legShell(1.0, 0.075, (p) => 0.008 + 0.003 * ramp(0.7, 0.9, p.y), (y) => mix(0.108, 0.086, ramp(0.08, 0.8, y))) }],
-    skirt: () => [{ m: skirt(0.66, 0.32, 24), drape: { closed: true, margin: 0.008 } }, { m: waistband(), dark: 0.88 }, { m: safety(), color: '#23232a' }],
+    pants: () => [{ seam: true, m: legShell(1.0, 0.09, (p) => 0.007 + 0.003 * ramp(0.7, 0.9, p.y), (y) => mix(0.05, 0.08, ramp(0.1, 0.8, y))) }],
+    wide: () => [{ seam: true, m: legShell(1.0, 0.075, (p) => 0.008 + 0.003 * ramp(0.7, 0.9, p.y), (y) => mix(0.108, 0.086, ramp(0.08, 0.8, y))) }],
+    skirt: () => [{ m: skirt(0.66, 0.32, 24), drape: { closed: true, margin: 0.008 }, hem: { len: WAIST.y - 0.66, lines: [0.02, 0.026, 0.034, 0.037], color: '#ffffff', top: 'sailor' } }, { m: waistband(), dark: 0.88 }, { m: safety(), color: '#23232a' }],
     midi: () => [{ m: skirt(0.27, 0.16, 0), drape: { closed: true, margin: 0.008 } }, { m: waistband(), dark: 0.88 }, { m: safety(), color: '#23232a' }],
-    dress: () => [{ m: skirt(0.56, 0.3, 0), drape: { closed: true, margin: 0.008 }, slot: 'top', fallback: '#ffffff', pattern: 'top' }, { m: waistband(), slot: 'acc', fallback: '#f2728c' }, { m: safety(), color: '#23232a' }],
+    dress: () => [{ m: skirt(0.56, 0.3, 0), drape: { closed: true, margin: 0.008 }, slot: 'top', fallback: '#ffffff', pattern: 'top', hem: { len: WAIST.y - 0.56, lines: [0.012, 0.026, 0.035, 0.038], slot: 'acc', fallback: '#f2728c' } }, { m: waistband(), slot: 'acc', fallback: '#f2728c' }, { m: safety(), color: '#23232a' }],
     jacket: () => {
       const T = clip(push(tee(), 0.015), (p) => Math.min(p.z > 0 ? Math.abs(p.x) - 0.04 - Math.max(0, 1.0 - p.y) * 0.12 : 1, 0.262 - Math.abs(p.x)));
       return [{ m: T }, { m: sleeves(0.2, 0.505, 0.014, (x) => mix(0.082, 0.057, ramp(0.24, 0.52, x))) }, { m: cuffs(0.508, 0.051, 0.03), dark: 0.86 }];
@@ -176,12 +188,12 @@ export function createWardrobe({ src, bone }) {
       const belt = loft(2, 72, (r, a) => [Math.sin(a) * 0.158, 1.0 - r * 0.026, 0.008 + Math.cos(a) * 0.136], w, [12, 0.3]);
       const straps = clip(front, (p) => (p.y > 1.2 ? 0.011 - Math.abs(Math.abs(p.x) - 0.066) : -1));
       const knot = bowTie(0.985, -0.137, 1.9, true);
-      return [{ m: bib }, { m: lap, drape: { closed: false, margin: 0.024 } }, { m: join(belt, straps), dark: 0.88 }, { m: knot, dark: 0.94 }];
+      return [{ m: bib }, { m: lap, drape: { closed: false, margin: 0.024 }, hem: { len: 0.4, lines: [0.018, 0.023, 9, 9], color: '#ffffff' } }, { m: join(belt, straps), dark: 0.88 }, { m: knot, dark: 0.94 }];
     },
     ankle: () => [{ m: legShell(0.165, 0.0, 0.003) }],
     knee: () => [{ m: legShell(0.5, 0.0, 0.0022) }, { m: legBand(0.5, 0.0045), dark: 0.9 }],
     thigh: () => [{ m: legShell(0.665, 0.0, 0.0022) }, { m: legBand(0.665, 0.0045), dark: 0.9 }],
-    tights: () => [{ m: legShell(0.99, 0.0, 0.002) }],
+    tights: () => [{ seam: true, m: legShell(0.99, 0.0, 0.002) }],
     sneaker: () => [{ m: smoothNormals(src('shoes')), base: 'shoes' }],
     boots: () => [{ m: smoothNormals(src('shoes')), base: 'shoes' }, { m: legShell(0.4, 0.05, 0.008, (y) => mix(0.046, 0.056, ramp(0.1, 0.36, y))) }, { m: legBand(0.4, 0.012, 0.02), dark: 0.8 }],
     bootsIn: () => [{ m: smoothNormals(src('shoes')), base: 'shoes' }], // 穿长裤时靴筒在裤腿里，画出来会从膝盖戳出来
@@ -213,10 +225,11 @@ export function createWardrobe({ src, bone }) {
   return {
     outfit(look) {
       const P = look.picks, out = [], skirted = ['skirt', 'midi', 'dress'].includes(P.bottom);
-      const put = (id, slot, extra = {}, alter = null) => { for (const [i, g] of once(`${id}|${alter ? alter.name : ''}`, () => parts[id]().map((x) => ({ ...x, m: alter ? Object.assign(alter(x.m), { grid: x.m.grid }) : x.m }))).entries()) out.push({ slot, id: `${id}${i}`, ...extra, ...g }); };
+      const put = (id, slot, extra = {}, alter = null) => { for (const [i, g] of once(`${id}|${alter ? alter.name : ''}`, () => parts[id]().map((x) => ({ ...x, m: alter ? Object.assign(alter(x.m), { grid: x.m.grid }) : x.m }))).entries()) if (!g.plain || P.print === 'none') out.push({ slot, id: `${id}${i}`, ...extra, ...g }); };
       // 裙子配薄上衣时把下摆塞进裙腰；毛衣、卫衣放在外面
       const tucked = skirted && ['tee', 'tank', 'long', 'sailor'].includes(P.top);
-      put(P.top, 'top', { pattern: 'top' }, tucked ? tuck : skirted ? loosen : null);
+      const fit = tucked ? tuck : skirted ? loosen : null;
+      put(P.top, 'top', { pattern: 'top' }, P.outer === 'jacket' ? lining(fit) : fit);
       put(P.bottom, 'bottom', { pattern: 'bottom' });
       if (P.socks !== 'none') put(P.socks, 'socks');
       put(P.shoes === 'boots' && ['pants', 'wide'].includes(P.bottom) ? 'bootsIn' : P.shoes, 'shoes');

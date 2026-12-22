@@ -42,3 +42,30 @@ export function gaze(x, y, traits) {
   const full = (r) => (type === 'expression' ? r.max : r.max * Math.min(1, EYE_DEG / r.scale));
   return { yaw: x * full(h), pitch: -y * full(v) || 0 };
 }
+
+// ---- 待机时的神态 ----
+// 配方里的每一项都是 0..1：smile 微笑，joy 笑成 ^^ 的眼睛，open 张嘴，wink 'L'|'R' 眨一只眼，lid 眯眼，shut 闭眼，wide 瞪大眼，brow 挑眉，sad 委屈，angry 皱眉，
+// smirk 坏笑，pout 噘嘴，tiny 小嘴，yawn 打哈欠，fang 小虎牙，blush 脸红（由材质画）
+const c01 = (v) => clamp(v || 0, 0, 1);
+/** VRoid 模型：拆成眉、眼、嘴的细分部件。名字是 Fcl_ 后面那段。 */
+export function faceParts(f, blinkL = 0, blinkR = 0) {
+  const joy = c01(f.joy), jl = Math.max(joy, f.wink === 'L' ? 1 : 0), jr = Math.max(joy, f.wink === 'R' ? 1 : 0);
+  const cl = Math.max(c01(f.shut), blinkL) * (1 - jl), cr = Math.max(c01(f.shut), blinkR) * (1 - jr), seen = 1 - Math.max(jl, jr, cl, cr); // 笑眼、闭眼、眯眼不叠加，叠了会变形
+  const smile = Math.max(c01(f.smile), c01(f.smirk) * 0.75), yawn = c01(f.yawn), pout = c01(f.pout), tiny = c01(f.tiny), open = c01(f.open), calm = (1 - yawn) * (1 - pout) * (1 - tiny);
+  return {
+    EYE_Joy_L: jl, EYE_Joy_R: jr, EYE_Close_L: cl, EYE_Close_R: cr, EYE_Fun: c01(f.lid) * seen, EYE_Spread: c01(f.wide) * 0.9 * seen,
+    BRW_Fun: smile * 0.5 * (1 - c01(f.angry)) * (1 - c01(f.sad)), BRW_Surprised: c01(f.brow) * 0.8, BRW_Angry: Math.max(c01(f.angry), c01(f.smirk) * 0.35), BRW_Sorrow: c01(f.sad) * 0.8,
+    MTH_Fun: smile * (1 - open) * calm, MTH_Joy: smile * open * calm * 0.85, MTH_A: (1 - smile) * open * calm * 0.75, MTH_O: yawn * 0.95, MTH_Angry: pout * 0.8, MTH_Small: Math.max(pout * 0.45, tiny * 0.8, c01(f.smirk) * 0.35),
+    HA_Fung1: c01(f.fang) * open, MTH_SkinFung_R: c01(f.fang) * (1 - open),
+  };
+}
+export const PART_NAMES = Object.keys(faceParts({}));
+/** 没有细分部件的模型：用标准表情凑 */
+export function facePresets(f, traits) {
+  const smile = Math.max(c01(f.smile), c01(f.smirk) * 0.7), joy = c01(f.joy), open = c01(f.open);
+  return {
+    blinkL: Math.max(c01(f.shut), f.wink === 'L' ? 1 : 0, c01(f.lid) * 0.35) * (1 - joy), blinkR: Math.max(c01(f.shut), f.wink === 'R' ? 1 : 0, c01(f.lid) * 0.35) * (1 - joy),
+    happy: traits.relaxedIsSmile ? Math.max(joy, smile * open) * 0.85 : Math.max(joy * 0.9, smile * 0.35), relaxed: traits.relaxedIsSmile ? smile * (1 - Math.max(joy, open)) * 0.8 : 0,
+    aa: Math.max(open * (traits.happyOpensMouth ? 1 - smile : 0.8), c01(f.yawn)), surprised: c01(f.wide) * (traits.surprisedBinary ? 0 : 0.6),
+  };
+}

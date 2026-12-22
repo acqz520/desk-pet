@@ -48,7 +48,9 @@ export const COLORS = [
 const PATTERNS = [['none', '纯色'], ['stripe', '条纹'], ['dot', '波点'], ['plaid', '格子'], ['heart', '爱心'], ['star', '星星']];
 /** 每组选一个，第一个是默认 */
 export const PICKS = [
-  { id: 'finish', group: 'style', label: '画风', options: [['toon', '动画'], ['soft', '质感']] },
+  { id: 'finish', group: 'style', label: '画风', options: [['toon', '平涂'], ['soft', '插画']] },
+  { id: 'ratio', group: 'style', label: '头身比', options: [['real', '原样'], ['anime', '动漫'], ['chibi', 'Q 版']] },
+  { id: 'pose', group: 'style', label: '姿势', options: [['auto', '自动'], ['stand', '站好'], ['peace', '比耶'], ['hip', '叉腰'], ['hair', '撩发'], ['shy', '害羞'], ['lean', '探身'], ['cat', '猫爪'], ['heart', '期待'], ['pray', '合十'], ['tease', '坏笑'], ['pocket', '插兜']] },
   { id: 'hairStyle', group: 'hair', label: '发型', options: [['long', '披发'], ['twin', '双马尾'], ['pony', '单马尾'], ['bun', '丸子头']] },
   { id: 'top', group: 'wear', label: '上衣', options: [['tee', 'T 恤'], ['tank', '背心'], ['long', '长袖'], ['turtle', '高领毛衣'], ['hoodie', '卫衣'], ['sailor', '水手服']] },
   { id: 'print', group: 'wear', label: '胸前图案', options: [['none', '无'], ['heart', '爱心'], ['star', '星星'], ['cat', '猫脸'], ['bolt', '闪电'], ['text', '写字']] },
@@ -82,6 +84,8 @@ const HEX = /^#[0-9a-f]{6}$/i;
 export function defaultLook() {
   return { v: 1, sliders: Object.fromEntries(SLIDERS.map((s) => [s.id, 0])), colors: {}, picks: Object.fromEntries(PICKS.map((p) => [p.id, p.options[0][0]])), text: 'HELLO', acc: [] };
 }
+/** 新角色从这里开始：插画画风、动漫头身、元气学园那身。defaultLook 保持模型原来的样子，旧存档和旧分享码里没写的项按它补，打开不会变样 */
+export function freshLook() { const l = sanitizeLook(STYLES.find((s) => s.id === 'school').look); Object.assign(l.picks, { finish: 'soft', ratio: 'anime' }); return l; }
 /** 外面来的数据（存档、分享码、别人发的）一律过一遍：只留认识的项，数值夹进范围。 */
 export function sanitizeLook(raw) {
   const out = defaultLook(), r = raw && typeof raw === 'object' ? raw : {};
@@ -117,6 +121,7 @@ export function randomLook(rnd = Math.random, only = null, base = null) {
   if (rnd() < 0.12) look.colors.eye2 = pick(COLORS.find((c) => c.id === 'eye').swatches);
   if (rnd() < 0.3) look.colors.lip = pick(COLORS.find((c) => c.id === 'lip').swatches.slice(0, 4));
   for (const p of PICKS) look.picks[p.id] = pick(p.options)[0];
+  Object.assign(look.picks, { finish: 'soft', ratio: 'anime', pose: 'auto' });
   // 上下装最多一件带花纹；图案和花纹不同时出现；围裙、赤脚少一点
   look.picks.topPattern = maybe(0.25, () => pick(PATTERNS)[0], 'none');
   look.picks.bottomPattern = look.picks.topPattern === 'none' ? maybe(0.35, () => pick(PATTERNS)[0], 'none') : 'none';
@@ -142,7 +147,7 @@ export const STYLES = [
   style('school', '元气学园', { eyeSize: 0.4, hairLen: 0.1, blush: 0.3 }, { hair: '#8a5a3c', top: '#ffffff', bottom: '#2f4a7a', pattern: '#2f4a7a', socks: '#2c2f3a', shoes: '#8a5a3c', acc: '#e5674e' }, { top: 'sailor', bottom: 'skirt', socks: 'knee' }, ['bow']),
   style('neko', '猫猫', { eyeSize: 0.7, eyeTilt: 0.5, iris: 0.4, head: 0.35, hairLen: -0.6, blush: 0.5 }, { hair: '#2b2430', eye: '#e0a52c', top: '#f4d35e', bottom: '#2c2f3a', socks: '#2c2f3a', acc: '#e5674e' }, { top: 'hoodie', print: 'cat', socks: 'thigh' }, ['catEars', 'tail', 'choker', 'whiskers']),
   style('witch', '小魔女', { eyeSize: 0.3, eyeTilt: 0.4, chinSharp: 0.3, hairLen: 0.8 }, { hair: '#9b86d9', hairTip: '#f2a7b8', eye: '#8a5bd0', top: '#2c2f3a', bottom: '#2c2f3a', outer: '#5b4a8a', socks: '#5b4a8a', shoes: '#2b2b30', acc: '#5b4a8a' }, { top: 'long', bottom: 'dress', outer: 'cape', socks: 'tights', shoes: 'boots' }, ['witch', 'mole']),
-  style('angel', '天使', { eyeSize: 0.5, eyeTilt: -0.4, hairLen: 1, blush: 0.4 }, { hair: '#e8c37a', eye: '#3f86d6', top: '#ffffff', bottom: '#ffffff', acc: '#ffffff' }, { top: 'tank', bottom: 'dress', shoes: 'barefoot' }, ['halo', 'wings']),
+  style('angel', '天使', { eyeSize: 0.5, eyeTilt: -0.4, hairLen: 1, blush: 0.4 }, { hair: '#e8c37a', eye: '#3f86d6', top: '#ffffff', bottom: '#ffffff', acc: '#ecc870' }, { top: 'tank', bottom: 'dress', shoes: 'barefoot' }, ['halo', 'wings']),
   style('street', '街头', { browTilt: 0.5, eyeOpen: -0.4, leg: 0.4 }, { hair: '#e2e4ea', hairTip: '#8fb8e8', eye: '#5fc4c9', top: '#2c2f3a', bottom: '#8a8f7a', pattern: '#ffffff', shoes: '#f0f0f2', acc: '#2b2b30' }, { top: 'hoodie', print: 'bolt', bottom: 'wide' }, ['headphones', 'choker']),
   style('winter', '冬日', { cheek: 0.6, head: 0.2, blush: 0.7 }, { hair: '#c8452f', eye: '#3f9e63', top: '#f3e9dc', bottom: '#8a5a3c', outer: '#c98a5a', pattern: '#ffffff', socks: '#2c2f3a', shoes: '#8a5a3c', acc: '#c8452f' }, { hairStyle: 'twin', top: 'turtle', bottom: 'skirt', bottomPattern: 'plaid', outer: 'jacket', socks: 'tights', shoes: 'boots' }, ['beret', 'scarf', 'freckles']),
   style('cafe', '咖啡店', { eyeSize: 0.3, hairLen: -0.3, blush: 0.3 }, { hair: '#8a5a3c', eye: '#3f9e63', top: '#ffffff', bottom: '#2c2f3a', outer: '#4f7a5f', socks: '#ffffff', shoes: '#2b2b30', acc: '#4f7a5f' }, { hairStyle: 'bun', top: 'long', bottom: 'midi', outer: 'apron', socks: 'ankle' }, ['glasses']),
@@ -192,20 +197,48 @@ export function warpFace(x, y, z, s, part, out) {
   w += 0.007 * s.nose * (1 - ramp(0, 1, Math.hypot(u / 0.014, (v - 1.41) / 0.02))) * front;
   u += (s.cheek > 0 ? 0.007 : 0.004) * s.cheek * blob((u - 0.072) / 0.024, (v - 1.402) / 0.02, 2.4) * ramp(0, 0.03, u);
   u *= 1 - (s.chinSharp > 0 ? 0.22 : 0.13) * s.chinSharp * ramp(1.43, 1.37, v);
+  if (s.round > 0 && v < 1.41) { // 尖下巴撑成圆弧：每个高度上的脸宽，从原来的斜线往椭圆靠（椭圆和脸一样宽，到 1.41 处正好接上，不留台阶）
+    const h = Math.max(v - 1.35, 0.002), line = Math.min(0.0715, 0.0045 + h * 1.72), arc = 0.0715 * Math.sqrt(Math.max(0, 1 - (1 - Math.min(1, h / 0.062)) ** 2));
+    u *= 1 + s.round * Math.max(0, arc / line - 1) * ramp(-0.01, 0.045, z);
+  }
   v -= 0.011 * s.chinLen * ramp(1.405, 1.36, v);
   u *= 1 + 0.07 * s.faceWidth * ramp(1.52, 1.43, v);
   out[0] = u * side; out[1] = v; out[2] = w;
   return out;
 }
 
+const HAIR_TOP = 1.44, hairScale = (s) => (s.hairLen < 0 ? 1 + 0.68 * s.hairLen : 1 + 0.15 * s.hairLen) * (s.hairK || 1);
 /** 头发长度：下巴附近以下的部分按比例伸缩 */
-export function warpHairY(y, s) {
-  const top = 1.44, k = s.hairLen < 0 ? 1 + 0.68 * s.hairLen : 1 + 0.15 * s.hairLen;
-  return y >= top ? y : top - (top - y) * k;
+export const warpHairY = (y, s) => (y >= HAIR_TOP ? y : HAIR_TOP - (HAIR_TOP - y) * hairScale(s));
+/** 长发前面那缕是绕过胸口往前弯的；剪短以后往前伸的部分也要按比例收回来，不然侧面看像被风吹起来 */
+export function warpHairZ(y, z, s) {
+  const k = hairScale(s), z0 = 0.07;
+  return k >= 1 || z <= z0 || y >= HAIR_TOP ? z : z0 + (z - z0) * (1 - (1 - k) * ramp(HAIR_TOP, HAIR_TOP - 0.06, y));
+}
+
+// 头身比：脸和头发在滑杆之外再加一点，身体各段另乘一套比例
+export const RATIO = {
+  anime: { hair: 0.9, face: { eyeSize: 0.4, iris: 0.3, chinLen: -0.3, round: 0.2, cheek: 0.15, browY: 0.1 }, body: { head: [1.22, 1.22, 1.22], neck: [0.9, 0.8, 0.9], torso: [0.92, 0.92, 0.95], shoulder: [0.9, 1, 0.94], arm: [0.91, 0.94, 0.94], leg: [0.94, 0.9, 0.95], hand: 0.98, foot: [0.98, 1, 0.98] } },
+  // 头约占身高四分之一，手脚短一截，下巴圆一点。再大就吓人了（试过头占四成，被说「有点吓人」）
+  chibi: { hair: 0.68, face: { eyeSize: 0.65, eyeOpen: 0.15, eyeY: -0.35, iris: 0.45, chinLen: -0.4, round: 0.5, cheek: 0.2, mouthY: 0.25, browY: 0.25 }, body: { head: [1.22, 1.22, 1.22], neck: [0.8, 0.65, 0.8], torso: [0.78, 0.68, 0.86], shoulder: [0.74, 1, 0.85], arm: [0.7, 0.88, 0.88], leg: [0.82, 0.65, 0.85], hand: 0.9, foot: [0.96, 0.94, 0.9] } },
+};
+/** 滑杆 + 头身比 = 真正拿去变形的数值 */
+export function shapeOf(look) {
+  const R = RATIO[look.picks.ratio], s = { ...look.sliders, ratio: look.picks.ratio };
+  if (!R) return s;
+  for (const [k, v] of Object.entries(R.face)) s[k] = clamp((s[k] || 0) + v, -1.3, 1.6);
+  s.hairK = R.hair || 1; s.iris = Math.min(s.iris, 0.85); // 瞳孔再大，眯眼笑时就会从眼皮下面露出来
+  if (s.ratio === 'chibi' && s.head > 0) s.head *= 0.5; // 头已经够大，「头」滑杆往大拉只算一半
+  return s;
 }
 
 /** 各段身体在 T 字姿势下三个方向的缩放 [左右, 上下, 前后] */
 export function bodyScales(s) {
+  const R = RATIO[s.ratio], out = sliderScales(s); if (!R) return out;
+  const B = R.body, by = { hips: B.torso, spine: B.torso, chest: B.torso, upperChest: B.torso, neck: B.neck, head: B.head, shoulder: B.shoulder, upperArm: B.arm, lowerArm: B.arm, hand: [B.hand, B.hand, B.hand], upperLeg: B.leg, lowerLeg: B.leg, foot: B.foot };
+  return Object.fromEntries(Object.entries(out).map(([k, v]) => [k, v.map((x, i) => x * by[k][i])]));
+}
+function sliderScales(s) {
   const b = 1 + (s.build > 0 ? 0.32 : 0.16) * s.build, at = 1 + 0.9 * (b - 1), n = 1 + 0.35 * (b - 1), f = 1 + 0.3 * (b - 1);
   const h = 1 + (s.head > 0 ? 0.45 : 0.12) * s.head, hd = 1 + 0.3 * s.hand;
   const leg = 1 + (s.leg > 0 ? 0.2 : 0.4) * s.leg, arm = 1 + (s.arm > 0 ? 0.15 : 0.3) * s.arm;

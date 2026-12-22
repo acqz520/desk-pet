@@ -31,6 +31,7 @@ function strand(points, radius, material, { flat = 1, sides = 12, rings = 36 } =
 export function buildAccessories(look, { groups, solid, hairMat, hairColor }) {
   const sway = [], tint = look.colors.acc || '#f2728c', on = (id) => look.acc.includes(id), H = groups.head;
   const add = (parent, geo, material, p = [0, 0, 0], r = [0, 0, 0], k = [1, 1, 1]) => { const o = new THREE.Mesh(geo, material); o.position.set(...p); o.rotation.set(...r); o.scale.set(...k); o.frustumCulled = false; parent.add(o); return o; };
+  const thin = (o) => { o.userData.noShadow = true; return o; }; // 细框的影子落在脸上像皱纹
   const group = (parent, p, r = [0, 0, 0], k = 1) => { const g = new THREE.Group(); g.position.set(...p); g.rotation.set(...r); g.scale.setScalar(k); parent.add(g); return g; };
   const ball = (parent, r, m, p, k) => add(parent, new THREE.SphereGeometry(1, 26, 20), m, p, [0, 0, 0], k || [r, r, r]);
   const extrude = (shape, depth, bevel = 0.003) => new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: true, bevelSize: bevel, bevelThickness: bevel, bevelSegments: 3, curveSegments: 14 });
@@ -43,7 +44,7 @@ export function buildAccessories(look, { groups, solid, hairMat, hairColor }) {
   };
 
   // ---- 发型 ----
-  const style = look.picks.hairStyle, L = look.sliders.hairLen < 0 ? 1 + 0.6 * look.sliders.hairLen : 1 + 0.35 * look.sliders.hairLen;
+  const style = look.picks.hairStyle, L = (look.sliders.hairLen < 0 ? 1 + 0.6 * look.sliders.hairLen : 1 + 0.35 * look.sliders.hairLen) * (look.sliders.hairK || 1);
   const taper = (r0, r1) => (t) => (t < 0.18 ? r0 * (0.45 + (0.55 * t) / 0.18) : r1 + (r0 - r1) * (1 - ((t - 0.18) / 0.82) ** 1.7));
   if (style === 'twin') for (const s of both) {
     const g = group(H, [s * 0.1, 1.535, -0.045]);
@@ -88,10 +89,10 @@ export function buildAccessories(look, { groups, solid, hairMat, hairColor }) {
     }
     if (on('glasses')) {
       const e = warpFace(s * 0.0445, 1.442, 0.06, look.sliders, 'face', []), r = 0.027 * (1 + 0.15 * look.sliders.eyeSize), z = 0.082, m = solid(tint);
-      add(H, new THREE.TorusGeometry(r, 0.0016, 10, 40), m, [e[0], e[1], z], [0, s * 0.16, 0]);
+      thin(add(H, new THREE.TorusGeometry(r, 0.0016, 10, 40), m, [e[0], e[1], z], [0, s * 0.16, 0]));
       const x0 = Math.abs(e[0]) - r * 0.98, x1 = Math.abs(e[0]) + r * 0.96, ear = 0.108 * (1 + 0.07 * look.sliders.faceWidth);
-      if (s > 0) add(H, new THREE.TubeGeometry(new THREE.CatmullRomCurve3([[-x0, e[1] + 0.003, z + 0.004], [0, e[1] + 0.008, z + 0.006], [x0, e[1] + 0.003, z + 0.004]].map(V)), 12, 0.0014, 8), m);
-      add(H, new THREE.TubeGeometry(new THREE.CatmullRomCurve3([[s * x1, e[1] + 0.004, z - 0.004], [s * ear * 0.84, e[1] + 0.004, 0.05], [s * ear * 0.93, e[1] + 0.002, 0.02], [s * ear * 0.96, 1.442, -0.02]].map(V)), 16, 0.0014, 8), m);
+      if (s > 0) thin(add(H, new THREE.TubeGeometry(new THREE.CatmullRomCurve3([[-x0, e[1] + 0.003, z + 0.004], [0, e[1] + 0.008, z + 0.006], [x0, e[1] + 0.003, z + 0.004]].map(V)), 12, 0.0014, 8), m));
+      thin(add(H, new THREE.TubeGeometry(new THREE.CatmullRomCurve3([[s * x1, e[1] + 0.004, z - 0.004], [s * ear * 0.84, e[1] + 0.004, 0.05], [s * ear * 0.93, e[1] + 0.002, 0.02], [s * ear * 0.96, 1.442, -0.02]].map(V)), 16, 0.0014, 8), m));
     }
     if (on('headphones')) {
       const g = group(H, [s * 0.121, 1.46, -0.025], [0, 0, -s * 0.06]);
