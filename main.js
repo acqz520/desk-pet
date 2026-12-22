@@ -15,6 +15,7 @@ const SIZE_PRESETS = [['小', 0.6], ['中', 1], ['大', 1.5], ['特大', 2]];
 const CHARACTERS = [
   ['3D 女孩（全身、手指、腿都能动）', 'Pixiv', 'models/vrm/Pixiv.vrm'],
   ['3D 少年 Seed-san', 'Seed-san', 'models/vrm/Seed-san.vrm'],
+  ['写实女孩（试样）', 'Real', 'models/vrm/Real.vrm'],
   ['2D Mao（手臂能举起、挥手）', 'Mao', 'models/Mao/Mao.model3.json'],
   ['2D Hiyori', 'Hiyori', 'models/Hiyori/Hiyori.model3.json'],
 ];

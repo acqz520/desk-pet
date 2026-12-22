@@ -95,10 +95,11 @@ async function check(name) {
 }
 
 async function looks() {
-  const names = arg ? arg.split(',') : ['face', 'body', 'wear', 'style', 'mix'];
-  const all = await withServer((base) => Promise.all([names.filter((n) => n !== 'wear' && n !== 'style'), ['wear'], ['style']].map((g) => g.filter((n) => names.includes(n))).filter((g) => g.length).map((g) => page(`${base}/demo/tools/look-check.html?only=${g}`, 'window.report', 90))));
+  const names = arg ? arg.split(',') : ['face', 'body', 'wear', 'style', 'soft', 'mix'];
+  const all = await withServer((base) => Promise.all([names.filter((n) => !['wear', 'style', 'soft'].includes(n)), ['wear'], ['style', 'soft']].map((g) => g.filter((n) => names.includes(n))).filter((g) => g.length).map((g) => page(`${base}/demo/tools/look-check.html?only=${g}`, 'window.report', 90))));
   const r = { liveMs: Math.min(...all.map((x) => x.liveMs)), fullMs: Math.max(...all.map((x) => x.fullMs)), shots: all.reduce((a, x) => a + x.shots, 0) };
   ok(r.liveMs < 33, `拖滑杆每次 ${r.liveMs} ms，松手 ${r.fullMs} ms，共 ${r.shots} 格`);
+  const swap = Math.max(...all.map((x) => x.swap)); ok(swap < 1, `画风切走再切回来，画面差 ${swap}%`);
   const n = await withServer((base) => page(`${base}/studio/index.html`, 'window.__studio && document.querySelectorAll(".card img").length', 20));
   ok(n > 0, `捏脸网页能打开，风格小图 ${n} 张`);
   console.log('看图确认：demo/out/look-*.jpg（脸、体型、衣服、风格、配饰和随机）');

@@ -30,7 +30,12 @@ fetch_model Hiyori
 mkdir -p models/vrm
 [ -f models/vrm/Pixiv.vrm ] || curl -fsSL -o models/vrm/Pixiv.vrm https://raw.githubusercontent.com/pixiv/three-vrm/dev/packages/three-vrm/examples/models/VRM1_Constraint_Twist_Sample.vrm
 [ -f models/vrm/Seed-san.vrm ] || curl -fsSL -o models/vrm/Seed-san.vrm https://raw.githubusercontent.com/vrm-c/vrm-specification/master/samples/Seed-san/vrm/Seed-san.vrm
+# 写实女孩：TalkingHead 项目用 MakeHuman / MPFB 做的示例人物，作者写明 CC0（同目录其它人物只限非商用，别换错）
+if [ ! -f models/vrm/Real.vrm ]; then
+  tmp=$(mktemp -d); curl -fsSL -o "$tmp/mpfb.glb" https://raw.githubusercontent.com/met4citizen/TalkingHead/main/avatars/mpfb.glb
+  node scripts/make-human.mjs "$tmp/mpfb.glb" models/vrm/Real.vrm; rm -r "$tmp"
+fi
 mkdir -p test/fixtures
 for f in pose woman_hands victory pointing_up fist thumb_up; do [ -f "test/fixtures/$f.jpg" ] || curl -fsSL -o "test/fixtures/$f.jpg" "https://storage.googleapis.com/mediapipe-assets/$f.jpg"; done
 [ -f test/fixtures/portrait.jpg ] || curl -fsSL -o test/fixtures/portrait.jpg https://storage.googleapis.com/mediapipe-assets/portrait.jpg
-echo "ok: vendor/live2dcubismcore.min.js, vendor/face_landmarker.task, vendor/pose_landmarker_lite.task, models/（Mao、Hiyori、vrm/Pixiv、vrm/Seed-san）, test/fixtures/*.jpg"
+echo "ok: vendor/live2dcubismcore.min.js, vendor/face_landmarker.task, vendor/pose_landmarker_lite.task, models/（Mao、Hiyori、vrm/Pixiv、vrm/Seed-san、vrm/Real）, test/fixtures/*.jpg"

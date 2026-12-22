@@ -5,6 +5,7 @@ import { MToonMaterial } from '@pixiv/three-vrm';
 import { bodyScales, sanitizeLook, warpFace, warpHairY } from './look.mjs';
 import { buildAccessories } from './accessories.mjs';
 import { createWardrobe, drawIcon, drawPattern } from './wardrobe.mjs';
+import { createCloth } from './cloth-sim.mjs';
 
 const V = (a) => new THREE.Vector3(...a);
 // 骨骼名 → 属于哪一段（辅助骨、袖口、头发按名字归到最近的一段）。顺序有讲究：先匹配更具体的。
@@ -209,10 +210,50 @@ export function createCustomizer(vrm, normalized) {
       const o = new THREE.SkinnedMesh(g, material); o.name = `衣服_${part.id}`; o.frustumCulled = false;
       body.o.parent.add(o); o.bind(body.o.skeleton, body.o.bindMatrix);
       const m = { o, g, pos, kind: 'body', src, morphs: [], joints, weights, list: body.list, map };
+      if (part.drape) m.drape = createDrape(m, part.m.grid, part.drape);
       if (scaled) deform(m, scaled, false);
       return m;
     });
   }
+  // ---- 裙子、围裙的布料模拟 ----
+  // 画的网格很密，模拟只用其中一部分点；算出每个点偏离「跟着胯走的原样」多少，再插值到所有顶点。
+  const hipsAt = original.body.list.findIndex((b) => b.node === vrm.humanoid.getRawBoneNode('hips'));
+  const M4 = new THREE.Matrix4(), R3 = new THREE.Matrix3(), P1 = new THREE.Vector3();
+  function createDrape(m, { rows, segs }, { closed, margin }) {
+    const dr = 2, dc = 4, R = rows / dr + 1, C = closed ? segs / dc : segs / dc + 1, W1 = segs + 1, n = m.pos.count;
+    const base = new Float32Array(n * 3), rest = new Float32Array(R * C * 3), off = new Float32Array(R * C * 3);
+    const cloth = createCloth({ rows: R, cols: C, closed, rest, margin });
+    const joint = m.g.attributes.skinIndex, weight = m.g.attributes.skinWeight; // 显示时整件跟胯，腿的影响交给碰撞
+    for (let i = 0; i < n; i++) { joint.setXYZW(i, hipsAt, 0, 0, 0); weight.setXYZW(i, 1, 0, 0, 0); }
+    return {
+      rebase() { base.set(m.pos.array); this.fresh = true; cloth.reset(); },
+      step(dt, caps) {
+        if (this.fresh) { this.fresh = false; for (let r = 0; r < R; r++) for (let c = 0; c < C; c++) { const s = (r * dr * W1 + c * dc) * 3, d = (r * C + c) * 3; for (let k = 0; k < 3; k++) rest[d + k] = base[s + k]; } cloth.relink(); }
+        const sk = original.body.o.skeleton; M4.multiplyMatrices(sk.bones[hipsAt].matrixWorld, sk.boneInverses[hipsAt]);
+        cloth.step(dt, M4.elements, caps);
+        const e = R3.setFromMatrix4(M4).transpose().elements; // 世界方向 → 原始姿势方向
+        for (let i = 0; i < off.length; i += 3) { const x = cloth.pos[i] - cloth.goal[i], y = cloth.pos[i + 1] - cloth.goal[i + 1], z = cloth.pos[i + 2] - cloth.goal[i + 2]; off[i] = e[0] * x + e[3] * y + e[6] * z; off[i + 1] = e[1] * x + e[4] * y + e[7] * z; off[i + 2] = e[2] * x + e[5] * y + e[8] * z; }
+        const a = m.pos.array;
+        for (let r = 0, v = 0; r <= rows; r++) { const r0 = Math.min(R - 2, Math.floor(r / dr)), fr = r / dr - r0;
+          for (let s = 0; s <= segs; s++, v += 3) {
+            const c0 = closed ? Math.floor(s / dc) % C : Math.min(C - 2, Math.floor(s / dc)), fc = closed ? (s % dc) / dc : s / dc - c0, c1 = (c0 + 1) % C;
+            const A = (r0 * C + c0) * 3, B = (r0 * C + c1) * 3, D = A + C * 3, E = B + C * 3;
+            for (let k = 0; k < 3; k++) a[v + k] = base[v + k] + (off[A + k] * (1 - fc) + off[B + k] * fc) * (1 - fr) + (off[D + k] * (1 - fc) + off[E + k] * fc) * fr;
+          } }
+        m.pos.needsUpdate = true; m.g.computeVertexNormals();
+        if (closed) { const q = m.g.attributes.normal.array; for (let r = 0; r <= rows; r++) { const A = r * W1 * 3, B = A + segs * 3; for (let k = 0; k < 3; k++) q[A + k] = q[B + k] = (q[A + k] + q[B + k]) / 2; } } // 前中线的接缝
+      },
+    };
+  }
+  const LEGS = ['left', 'right'].flatMap((s) => [[s + 'UpperLeg', s + 'LowerLeg', 0.08, 0.056, 'upperLeg'], [s + 'LowerLeg', s + 'Foot', 0.056, 0.042, 'lowerLeg']]);
+  function drape(dt) {
+    const list = garments.filter((m) => m.drape); if (!list.length) return;
+    scene.updateMatrixWorld(true);
+    const p = (n) => vrm.humanoid.getRawBoneNode(n).getWorldPosition(P1).toArray();
+    const caps = LEGS.map(([a, b, ra, rb, k]) => ({ a: p(a), b: p(b), ra: ra * S[k][0], rb: rb * S[k][0] }));
+    for (const m of list) m.drape.step(dt, caps);
+  }
+
   /** 模型原来的颜色，给界面显示用 */
   const originalColor = (id) => { const e = (mats[id] || [])[0], map = e ? e.map : baseMap[id]; return map ? `#${new THREE.Color(...info(map).avg).getHexString()}` : DEFAULT_COLOR[id] || null; };
 
@@ -242,6 +283,7 @@ export function createCustomizer(vrm, normalized) {
     };
     for (let i = 0; i < out.count; i++) { skin(i, pre(src[i * 3], src[i * 3 + 1], src[i * 3 + 2], tmp), tmp); out.setXYZ(i, tmp[0], tmp[1], tmp[2]); }
     out.needsUpdate = true;
+    if (m.drape) m.drape.rebase();
     if (!withMorphs || !m.morphs.length) return;
     // 表情的位移也要跟着捏过的脸重算，否则大眼睛闭不严
     for (const t of m.morphs) {
@@ -346,5 +388,6 @@ export function createCustomizer(vrm, normalized) {
     /** 头顶（含配饰）的大致高度 */
     top(look) { const y = Math.max(1.62, ...Object.entries({ bunnyEars: 1.78, witch: 1.77, halo: 1.71, ahoge: 1.69, catEars: 1.67, horns: 1.67, crown: 1.67, beret: 1.66 }).filter(([k]) => look.acc.includes(k)).map((e) => e[1]), look.picks.hairStyle === 'bun' ? 1.68 : 0); return segN.head[1] + S.head[1] * (y - segP.head[1]); },
     animate(t) { for (const f of sway) f(t); },
+    drape,
   };
 }

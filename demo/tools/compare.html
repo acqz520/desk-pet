@@ -1,0 +1,24 @@
+<!doctype html><meta charset="utf-8"><title>画风对比</title>
+<script type="importmap">{"imports":{"three":"../../node_modules/three/build/three.module.min.js","three/addons/":"../../node_modules/three/examples/jsm/","@pixiv/three-vrm":"../../node_modules/@pixiv/three-vrm/lib/three-vrm.module.min.js"}}</script>
+<script src="../../renderer/tracking/body-solver.js"></script>
+<script type="module">
+// 动画、质感、写实三种画法并排：demo/out/compare.jpg
+import { createVrmAvatar } from '../../renderer/vrm-avatar.mjs';
+import { STYLES, sanitizeLook } from '../../renderer/look.mjs';
+const W = 520, FULL = 860, NEAR = 460, L = sanitizeLook(STYLES.find((s) => s.id === 'winter').look);
+const P = { ParamAngleX: 14, ParamAngleY: 0, ParamAngleZ: 3, ParamMouthForm: 0.6, ParamMouthOpenY: 0, ParamEyeLOpen: 1, ParamEyeROpen: 1, ParamEyeBallX: 0, ParamEyeBallY: 0, ParamBrowLY: 0, ParamBrowRY: 0 };
+const c = document.createElement('canvas'); c.width = W * 3; c.height = FULL + NEAR + 60; const g = c.getContext('2d');
+g.fillStyle = '#d9e8e5'; g.fillRect(0, 0, c.width, c.height); g.fillStyle = '#20312e'; g.font = '700 30px "PingFang SC", sans-serif'; g.textAlign = 'center';
+const cells = [['动画（原来）', 'Pixiv', { ...L, picks: { ...L.picks, finish: 'toon' } }], ['质感（第一档）', 'Pixiv', { ...L, picks: { ...L.picks, finish: 'soft' } }], ['写实（第二档试样）', 'Real', null]];
+for (const [i, [label, model, look]] of cells.entries()) {
+  const a = await createVrmAvatar({ canvas: document.createElement('canvas'), url: `../../models/vrm/${model}.vrm`, width: W, height: FULL, pixelRatio: 1 });
+  if (look) a.setLook(look);
+  for (let k = 0; k < 60; k++) a.update(1 / 30);
+  a.setView(a.fitView()); a.render(); g.drawImage(a.renderer.domElement, i * W, 60);
+  a.setTracking({ params: P, pose: null }); for (let k = 0; k < 60; k++) a.update(1 / 30);
+  a.resize(W, NEAR); a.setView({ x: 0, y: a.rest.head[1] + 0.05 * a.size, h: 0.42 * (look ? 1.1 : 0.95), yaw: 0 }); a.render(); g.drawImage(a.renderer.domElement, i * W, FULL + 60);
+  g.fillText(label, i * W + W / 2, 42);
+}
+await fetch('/__save?path=demo/out/compare.jpg', { method: 'POST', body: await new Promise((f) => c.toBlob(f, 'image/jpeg', 0.92)) });
+window.report = { ok: 1 };
+</script>

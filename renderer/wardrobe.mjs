@@ -65,7 +65,7 @@ function loft(rows, segs, ring, weight, tile) {
     v.push({ x, y, z, nx: 0, ny: 0, nz: 1, u: (s / segs) * tile[0], t: (r / rows) * tile[1], w: weight(x, y, z) });
   }
   for (let r = 0; r < rows; r++) for (let s = 0; s < segs; s++) { const a = r * (segs + 1) + s, b = a + segs + 1; f.push(a, b, a + 1, b, b + 1, a + 1); }
-  return smoothNormals({ v, f });
+  return Object.assign(smoothNormals({ v, f }), { grid: { rows, segs } }); // grid：可以交给布料模拟
 }
 
 // ---- 衣橱 ----
@@ -155,9 +155,9 @@ export function createWardrobe({ src, bone }) {
     shorts: () => [{ m: smoothNormals(src('bottom')), base: 'bottom' }],
     pants: () => [{ m: legShell(1.0, 0.09, (p) => 0.007 + 0.003 * ramp(0.7, 0.9, p.y), (y) => mix(0.05, 0.08, ramp(0.1, 0.8, y))) }],
     wide: () => [{ m: legShell(1.0, 0.075, (p) => 0.008 + 0.003 * ramp(0.7, 0.9, p.y), (y) => mix(0.108, 0.086, ramp(0.08, 0.8, y))) }],
-    skirt: () => [{ m: skirt(0.66, 0.32, 24) }, { m: waistband(), dark: 0.88 }, { m: safety(), color: '#23232a' }],
-    midi: () => [{ m: skirt(0.27, 0.16, 0) }, { m: waistband(), dark: 0.88 }, { m: safety(), color: '#23232a' }],
-    dress: () => [{ m: skirt(0.56, 0.3, 0), slot: 'top', fallback: '#ffffff', pattern: 'top' }, { m: waistband(), slot: 'acc', fallback: '#f2728c' }, { m: safety(), color: '#23232a' }],
+    skirt: () => [{ m: skirt(0.66, 0.32, 24), drape: { closed: true, margin: 0.008 } }, { m: waistband(), dark: 0.88 }, { m: safety(), color: '#23232a' }],
+    midi: () => [{ m: skirt(0.27, 0.16, 0), drape: { closed: true, margin: 0.008 } }, { m: waistband(), dark: 0.88 }, { m: safety(), color: '#23232a' }],
+    dress: () => [{ m: skirt(0.56, 0.3, 0), drape: { closed: true, margin: 0.008 }, slot: 'top', fallback: '#ffffff', pattern: 'top' }, { m: waistband(), slot: 'acc', fallback: '#f2728c' }, { m: safety(), color: '#23232a' }],
     jacket: () => {
       const T = clip(push(tee(), 0.015), (p) => Math.min(p.z > 0 ? Math.abs(p.x) - 0.04 - Math.max(0, 1.0 - p.y) * 0.12 : 1, 0.262 - Math.abs(p.x)));
       return [{ m: T }, { m: sleeves(0.2, 0.505, 0.014, (x) => mix(0.082, 0.057, ramp(0.24, 0.52, x))) }, { m: cuffs(0.508, 0.051, 0.03), dark: 0.86 }];
@@ -173,7 +173,7 @@ export function createWardrobe({ src, bone }) {
       const belt = loft(2, 72, (r, a) => [Math.sin(a) * 0.158, 1.0 - r * 0.026, 0.008 + Math.cos(a) * 0.136], w, [12, 0.3]);
       const straps = clip(front, (p) => (p.y > 1.2 ? 0.011 - Math.abs(Math.abs(p.x) - 0.066) : -1));
       const knot = bowTie(0.985, -0.137, 1.9, true);
-      return [{ m: join(bib, lap) }, { m: join(belt, straps), dark: 0.88 }, { m: knot, dark: 0.94 }];
+      return [{ m: bib }, { m: lap, drape: { closed: false, margin: 0.024 } }, { m: join(belt, straps), dark: 0.88 }, { m: knot, dark: 0.94 }];
     },
     ankle: () => [{ m: legShell(0.165, 0.0, 0.003) }],
     knee: () => [{ m: legShell(0.5, 0.0, 0.0022) }, { m: legBand(0.5, 0.0045), dark: 0.9 }],

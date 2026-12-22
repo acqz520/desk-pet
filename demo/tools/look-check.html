@@ -28,6 +28,11 @@ async function sheet(name, cols, cells) {
   cells.forEach(([label, l, o], i) => { const x = (i % cols) * W, y = Math.floor(i / cols) * H; g.drawImage(shot(l, o), x, y, W, H); g.fillText(label, x + 8, y + 24); });
   await fetch(`/__save?path=demo/out/look-${name}.jpg`, { method: 'POST', body: await new Promise((f) => c.toBlob(f, 'image/jpeg', 0.88)) });
 }
+const soft = (l) => ({ ...sanitizeLook(l), picks: { ...sanitizeLook(l).picks, finish: 'soft' } });
+// 画风来回切：切回动画后要和从没切过时一模一样，所以要赶在拍别的之前先测
+const bytes = () => { avatar.render(); const g = avatar.renderer.getContext(), b = new Uint8Array(W * H * 4); g.readPixels(0, 0, W, H, g.RGBA, g.UNSIGNED_BYTE, b); return b; };
+const swap = () => { const A = sanitizeLook(STYLES[2].look), go = (l) => { avatar.setLook(l); avatar.settle(2); return bytes(); }; avatar.setView({ x: 0, y: avatar.rest.head[1], h: 0.5, yaw: 0 }); const a = go(A); go(soft(STYLES[1].look)); const b = go(A); let n = 0; for (let i = 0; i < a.length; i += 4) if (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) > 60) n++; return +(100 * n / (W * H)).toFixed(2); };
+const swapDiff = swap();
 const near = { near: true }, face = SLIDERS.filter((s) => s.group === 'face'), body = SLIDERS.filter((s) => s.group === 'body' || s.group === 'hair');
 await sheet('face', 8, [['原样', look(), near], ['原样闭眼', look(), { near, p: SHUT }], ...face.flatMap((s) => [[`${s.part}${s.label} ${s.lo}`, look({ [s.id]: -1 }), near], [`${s.part}${s.label} ${s.hi}`, look({ [s.id]: 1 }), near]])]);
 // 深蹲 + 弯手肘：直接转骨骼，看比例改了以后关节歪不歪
@@ -41,7 +46,8 @@ await sheet('body', 8, [['原样', look()], ...body.flatMap((s) => [[`${s.label}
   ['大头短腿', look({ head: 1, leg: -1, arm: -1, hairLen: -1 })], ['大头短腿 深蹲', look({ head: 1, leg: -1, arm: -1, hairLen: -1 }), { pose: squat, yaw: 30 }], ['胖长腿 深蹲', look({ build: 1, leg: 1, arm: 1 }), { pose: squat, yaw: 30 }],
   ['大眼 闭眼', look(big), { near, p: SHUT }], ['大眼 大笑', look(big), { near, p: LAUGH }], ['小眼 闭眼', look(small), { near, p: SHUT }], ['大嘴尖下巴 大笑', look({ mouthSize: 1, chinSharp: 1, chinLen: 1 }), { near, p: LAUGH }]]);
 // 衣服：正面、侧后面、大动作（一腿高抬 + 双手举起）、胖体型
-const kick = (a) => () => { const n = a.node, set = (k, x, y, z) => n[k].rotation.set(x, y, z, 'YXZ'); set('leftUpperLeg', -1.3, 0, 0.1); set('leftLowerLeg', 1.2, 0, 0); set('rightUpperLeg', 0.15, 0, -0.1); set('leftUpperArm', 0, 0, 0.9); set('rightUpperArm', 0, 0, -0.9); set('leftLowerArm', 0, 0, 0.5); set('rightLowerArm', 0, 0, -0.5); a.vrm.update(1 / 30); };
+const kick = (a) => () => { for (let i = 1; i <= 12; i++) kickTo(a, i / 12); a.settle(1.2); }; // 逐帧抬起来，裙子才有机会让开
+const kickTo = (a, t) => { const n = a.node, set = (k, x, y, z) => n[k].rotation.set(x * t, y * t, (/Arm/.test(k) ? z * t - (/UpperArm/.test(k) ? Math.sign(z) * 1.25 * (1 - t) : 0) : z * t), 'YXZ'); set('leftUpperLeg', -1.3, 0, 0.1); set('leftLowerLeg', 1.2, 0, 0); set('rightUpperLeg', 0.15, 0, -0.1); set('leftUpperArm', 0, 0, 0.9); set('rightUpperArm', 0, 0, -0.9); set('leftLowerArm', 0, 0, 0.5); set('rightLowerArm', 0, 0, -0.5); a.settle(1 / 30); };
 const W1 = { top: '#7aa5e0', bottom: '#e5674e', outer: '#f4d35e', socks: '#2c2f3a', shoes: '#8a5a3c', pattern: '#ffffff', acc: '#d9483b' };
 const wear = [];
 for (const p of PICKS) if (p.group === 'wear' && !/print|Pattern/.test(p.id)) for (const [v, label] of p.options) if (v !== 'none') {
@@ -52,9 +58,13 @@ await sheet('wear', 8, wear);
 await sheet('style', 8, [...STYLES.map((s) => [s.label, sanitizeLook(s.look)]), ...STYLES.map((s) => [s.label, sanitizeLook(s.look), near]), ...STYLES.map((s) => [`${s.label} 背`, sanitizeLook(s.look), { yaw: 155 }]),
   ...['stripe', 'dot', 'plaid', 'heart', 'star'].map((k) => [`花纹 ${k}`, look({ hairLen: -1 }, W1, [], { topPattern: k, bottom: 'skirt', bottomPattern: k })]), ...['heart', 'cat', 'text'].map((k) => [`图案 ${k}`, { ...look({ hairLen: -1 }, W1, [], { print: k }), text: '你好 Hi' }]),
   ...['twin', 'pony', 'bun'].flatMap((k) => [[`发型 ${k}`, look({}, { hair: '#e8c37a', hairTip: '#f2a7b8' }, ['ahoge'], { hairStyle: k })], [`发型 ${k} 背`, look({}, { hair: '#e8c37a' }, ['ahoge'], { hairStyle: k }), { near, yaw: 150 }]]), ['丸子 猫耳', look({}, {}, ['catEars'], { hairStyle: 'bun' }), near], ['丸子 角', look({}, {}, ['horns'], { hairStyle: 'bun' }), near], ['渐变 异瞳 妆', look({ blush: 1 }, { hair: '#e8c37a', hairTip: '#7fd1b9', eye: '#3f86d6', eye2: '#e0a52c', lip: '#d8435a' }, ['freckles', 'mole', 'sticker']), near], ['深肤色 胡须', look({ blush: 1 }, { skin: '#7d5138', lip: '#d8435a' }, ['whiskers', 'sticker']), near]]);
+// 质感画风：同一身衣服，动画和质感挨着放
+await sheet('soft', 8, [...STYLES.flatMap((s) => [[s.label, sanitizeLook(s.look)], [`${s.label} 质感`, soft(s.look)]]), ...STYLES.flatMap((s) => [[s.label, sanitizeLook(s.look), near], [`${s.label} 质感`, soft(s.look), near]]),
+  ...['tee', 'turtle', 'hoodie', 'jacket', 'skirt', 'midi', 'pants', 'boots'].map((k) => { const p = PICKS.find((x) => x.options.some((o) => o[0] === k) && x.id !== 'finish'); return [`${k} 抬腿`, soft(look({ hairLen: -1 }, W1, [], { [p.id]: k })), { pose: kick, yaw: 25 }]; }),
+  ['深肤色', soft(look({ blush: 1 }, { skin: '#7d5138', hair: '#2b2430' })), near], ['原色', soft(look()), near], ['侧面', soft(look()), { near, yaw: 60 }], ['背面', soft(look({}, W1)), { yaw: 160 }]]);
 let seed = 20; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 const rl = Array.from({ length: 8 }, () => randomLook(rnd));
 await sheet('mix', 8, [...ACCESSORIES.filter((a) => a.part !== 'makeup').map((a) => [a.label, look({}, {}, [a.id]), ['tail', 'wings', 'backpack'].includes(a.id) ? { yaw: 150 } : ['witch', 'bunnyEars', 'halo', 'scarf'].includes(a.id) ? {} : near]), ['眼镜侧面', look({}, {}, ['glasses', 'catEars']), { near, yaw: 50 }], ...rl.map((l, i) => [`随机 ${i + 1}`, l]), ...rl.map((l, i) => [`随机 ${i + 1}`, l, near])]);
 const l1 = performance.now(); for (let i = 0; i < 10; i++) avatar.setLook(look({ eyeSize: i / 10 }), { live: true });
-window.report = { liveMs: +((performance.now() - l1) / 10).toFixed(1), fullMs: +(times.reduce((a, b) => a + b) / times.length).toFixed(1), shots: times.length };
+window.report = { swap: swapDiff,  liveMs: +((performance.now() - l1) / 10).toFixed(1), fullMs: +(times.reduce((a, b) => a + b) / times.length).toFixed(1), shots: times.length };
 </script>

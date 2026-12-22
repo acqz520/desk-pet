@@ -167,11 +167,13 @@ function saveNow() {
 let removed = null;
 function removeSave(i) { removed = { i, item: saves[i] }; if (writeSaves(saves.filter((_, k) => k !== i))) { renderTab(); toast('删掉了', 6000, '找回来', () => { const n = [...saves]; n.splice(removed.i, 0, removed.item); if (writeSaves(n)) renderTab(); }); } }
 
+/** 换风格、随机时画风不跟着变 */
+const keep = (l) => { l.picks.finish = look.picks.finish; return l; };
 const PAGES = {
   style: () => {
-    const styles = el('div', { className: 'cards' }, ...STYLES.map((s) => card(s.label, styleThumbs && styleThumbs[s.id], () => { commit(sanitizeLook(s.look)); setView('body'); })));
+    const styles = el('div', { className: 'cards' }, ...STYLES.map((s) => card(s.label, styleThumbs && styleThumbs[s.id], () => { commit(keep(sanitizeLook(s.look))); setView('body'); })));
     const mine = el('div', { className: 'cards' }, el('div', { className: 'card add' }, el('button', { type: 'button', textContent: '＋ 存下现在的', onclick: saveNow, disabled: !avatar })), ...saves.map((s, i) => card(`角色 ${saves.length - i}`, s.img, () => { commit(s.look); setView('body'); }, () => removeSave(i))));
-    return [el('h3', { textContent: '一键风格' }), styles, el('h3', { textContent: '我的角色' }), mine, el('p', { className: 'note', textContent: '存在这个浏览器里。换电脑或发给别人，用下面的「分享码」。' })];
+    return [...pickOf('finish'), el('p', { className: 'note', textContent: '「动画」是平涂描边；「质感」有真实光影、布料纹理和头发高光。' }), el('h3', { textContent: '一键风格' }), styles, el('h3', { textContent: '我的角色' }), mine, el('p', { className: 'note', textContent: '存在这个浏览器里。换电脑或发给别人，用下面的「分享码」。' })];
   },
   face: () => [...slidersOf('face', (part) => (part === '眼睛' ? [...color('eye'), ...color('eye2')] : [])), ...accGrid('makeup', '点缀'), ...color('lip'), ...color('skin')],
   hair: () => [...pickOf('hairStyle'), ...slidersOf('hair').slice(1), ...accGrid('hair'), ...color('hair'), ...color('hairTip')],
@@ -224,7 +226,7 @@ let toastTimer;
 function toast(text, ms = 3200, act, fn) {
   $('toast').replaceChildren(text); if (act) $('toast').append(el('button', { type: 'button', textContent: act, onclick: () => { $('toast').classList.remove('show'); fn(); } }));
   $('toast').classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').classList.remove('show'), ms); }
-$('random').onclick = () => { commit(randomLook()); setView('body'); };
+$('random').onclick = () => { commit(keep(randomLook())); setView('body'); };
 $('undo').onclick = () => { look = undo.pop(); $('undo').disabled = !undo.length; show(false); renderTab(); };
 $('reset').onclick = () => { commit(defaultLook()); toast('已恢复原样，点「撤销」可以找回来'); };
 $('desk').onclick = async () => {

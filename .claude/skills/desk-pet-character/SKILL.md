@@ -22,6 +22,7 @@ description: 给 desk-pet 换角色的完整流程：查授权、体检模型、
 
 `npm run character -- inspect <文件>`。完成标准：没有 `✗`；每条 `!` 都已告诉用户会有什么影响，或写进第 4 步要看的清单。
 
+- 写实人物：MakeHuman / MPFB 导出的 glb（Mixamo 骨骼名 + ARKit 表情名）用 `node scripts/make-human.mjs <输入.glb> models/vrm/<模型名>.vrm` 直接转。
 - 3D 优先要 VRM。`.fbx`、普通 `.glb` 要先在 Blender 里绑人形骨骼再导出 VRM。
 - 2D 的手臂参数没有统一命名。提示「适配要用的参数没有」时，用 `npm run demo` 打开 `/demo/tools/probe-params.html?model=<模型名>` 看每个参数实际动哪里，再在 `renderer/rigs.js` 加适配，并在 `test/rigs.test.js` 补测试。
 

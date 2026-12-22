@@ -70,15 +70,24 @@ macOS 菜单栏会出现 🐾：**单击直接显示 / 隐藏桌宠**（隐藏�
 
 状态栏菜单点「捏脸…」，或者 `npm run studio` 后在浏览器打开 http://127.0.0.1:5179/studio/ 。底子是 3D 女孩，改完点「放到桌面」，桌宠马上换成「我捏的角色」。
 
+- **画风**（在「风格」页）：「动画」是平涂描边；「质感」按真实光照算，有投影、布料纹理和褶皱、头发高光、皮肤透光。
 - **风格**：8 套一键搭配；「我的角色」可以存 24 个，存在当前浏览器里（菜单打开的窗口和浏览器各存各的），换电脑用「分享码」。
 - **脸 / 头发 / 体型**：脸型五官、妆容、异色瞳、发型、长度、发尾渐变、高矮胖瘦。
 - **衣服**：上衣、下装、外套、袜子、鞋，花纹和胸前图案，胸前能写最多 8 个字。
 - **配饰**：头上、脸上和脖子、身上三类。
 - 每页都能「只随机这一页」；「拍照」存 1200×1600 的透明底 PNG。
 
-代码：`renderer/look.mjs` 是数据格式和选项，`renderer/vrm-custom.mjs` 改身形和颜色，`renderer/wardrobe.mjs` 做衣服，`renderer/accessories.mjs` 做发型和配饰，`studio/` 是网页。改完跑 `npm run character -- looks`（约 30 秒，可加 `wear`、`style` 等只出一张），再打开 `demo/out/look-*.jpg` 逐格看有没有穿模。
+代码：`renderer/look.mjs` 是数据格式和选项，`renderer/vrm-custom.mjs` 改身形和颜色，`renderer/wardrobe.mjs` 做衣服，`renderer/accessories.mjs` 做发型和配饰，`renderer/cloth-sim.mjs` 是裙子和围裙的布料模拟，`renderer/finish.mjs` 是质感画风的灯光和材质，`studio/` 是网页。改完跑 `npm run character -- looks`（约 30 秒，可加 `wear`、`style`、`soft` 等只出一张），再打开 `demo/out/look-*.jpg` 逐格看有没有穿模。
 
-局限：只支持这一个底子，Seed-san 和 2D 角色不能捏；裙子跟着大腿动，没有布料模拟，高抬腿时会掀开，露出里面的黑色打底裤。
+局限：只支持这一个底子，Seed-san 和 2D 角色不能捏；只有裙子和围裙有布料模拟，袖子、外套下摆不会飘；短裙高抬腿时会露出里面的黑色打底裤。
+
+## 写实角色（试样）
+
+状态栏「角色」里的「写实女孩（试样）」，用 MakeHuman / MPFB 做的 CC0 人物，面捕、手势、表情都能用。`scripts/make-human.mjs` 把 glb 转成 VRM：摆成 T 字姿势，写上骨骼对应、表情、视线、马尾物理；`npm run setup` 会自动下载并转换。换别的 MPFB 人物（Mixamo 骨骼名 + ARKit 表情名）也用它。
+
+现在只有这一个人、一套衣服、光脚，不能捏脸换装。三种画法的对比图：`npm run demo` 后打开 `/demo/tools/compare.html`，存到 `demo/out/compare.jpg`。
+
+桌宠窗口里实测（M1，2026-12-22）：动画、质感、写实都是 30 帧，渲染和 GPU 进程的 CPU 合计约 1%–3%。
 
 ## 换角色
 
@@ -143,6 +152,7 @@ npm run demo   # 起本地服务器（127.0.0.1:5179）
 ## 授权
 
 - 3D 女孩（pixiv）和 Seed-san（VirtualCast, Inc.，要求署名）：模型文件里写明所有人可用、企业可商用、可修改再分发。
+- 写实女孩：来自 [TalkingHead](https://github.com/met4citizen/TalkingHead) 的 `mpfb.glb`，作者写明 CC0。同目录其它人物只限非商用，别换错。
 - Cubism Core 和 Mao、Hiyori 模型属于 Live2D Inc.，个人和评估用途免费；商用前要看 Live2D 的 SDK 发布授权和模型的 Free Material License。
 - 所以 `vendor/` 和 `models/` 都在 `.gitignore` 里。
 

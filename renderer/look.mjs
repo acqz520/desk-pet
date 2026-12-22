@@ -48,6 +48,7 @@ export const COLORS = [
 const PATTERNS = [['none', '纯色'], ['stripe', '条纹'], ['dot', '波点'], ['plaid', '格子'], ['heart', '爱心'], ['star', '星星']];
 /** 每组选一个，第一个是默认 */
 export const PICKS = [
+  { id: 'finish', group: 'style', label: '画风', options: [['toon', '动画'], ['soft', '质感']] },
   { id: 'hairStyle', group: 'hair', label: '发型', options: [['long', '披发'], ['twin', '双马尾'], ['pony', '单马尾'], ['bun', '丸子头']] },
   { id: 'top', group: 'wear', label: '上衣', options: [['tee', 'T 恤'], ['tank', '背心'], ['long', '长袖'], ['turtle', '高领毛衣'], ['hoodie', '卫衣'], ['sailor', '水手服']] },
   { id: 'print', group: 'wear', label: '胸前图案', options: [['none', '无'], ['heart', '爱心'], ['star', '星星'], ['cat', '猫脸'], ['bolt', '闪电'], ['text', '写字']] },

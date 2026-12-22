@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
+import { createFinish } from './finish.mjs';
 import { canCustomize, createCustomizer } from './vrm-custom.mjs';
 import { sanitizeLook } from './look.mjs';
 import { faceTargets, gaze, readFaceTraits } from './vrm-face.mjs';
@@ -20,7 +21,8 @@ export async function createVrmAvatar({ canvas, url, width, height, pixelRatio =
   const camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 50);
   const sun = new THREE.DirectionalLight(0xffffff, Math.PI * 0.85);
   sun.position.set(0.6, 1.4, 2);
-  scene.add(sun, new THREE.AmbientLight(0xffffff, 0.9));
+  const ambient = new THREE.AmbientLight(0xffffff, 0.9);
+  scene.add(sun, ambient);
 
   const loader = new GLTFLoader();
   loader.register((p) => new VRMLoaderPlugin(p));
@@ -82,12 +84,18 @@ export async function createVrmAvatar({ canvas, url, width, height, pixelRatio =
 
   // ---- 捏脸 ----
   const custom = canCustomize(vrm) ? createCustomizer(vrm, node) : null; // 要趁还是 T 字姿势时记录原始状态
+  const finish = createFinish({ renderer, scene, sun, ambient, root: vrm.scene });
+  let anime = false; vrm.scene.traverse((o) => { if ([].concat(o.material || []).some((m) => m.isMToonMaterial)) anime = true; });
+  if (!anime) finish.realistic();
   let look = null;
   /** 换上捏脸数据（look.mjs 的格式）；live：正在拖滑杆，表情先不重算。模型不支持时抛错。 */
   function setLook(raw, opts) {
     if (!custom) throw new Error('这个模型还不支持捏脸，目前只支持 3D 女孩');
     look = sanitizeLook(raw);
-    if (!custom.apply(look, opts)) return;
+    finish.restore();
+    const shaped = custom.apply(look, opts);
+    finish.apply(look.picks.finish === 'soft'); finish.aim(rad(view.yaw || 0));
+    if (!shaped) return;
     for (const name of Object.keys(node)) rest[name] = custom.restOf(name);
     hipsRestY = node.hips.position.y;
     solver = makeSolver();
@@ -145,12 +153,14 @@ export async function createVrmAvatar({ canvas, url, width, height, pixelRatio =
       if (nextBlink < 0.14) g.blinkL = g.blinkR = 1 - Math.abs(nextBlink - 0.07) / 0.07;
       if (nextBlink < 0) nextBlink = 2 + Math.random() * 3;
     }
+    if (!anime) g.relaxed = Math.max(g.relaxed, 0.3 * clamp(1 - g.aa - g.happy - g.surprised, 0, 1)); // 真人脸完全没表情时像在生气，留一点笑意
     for (const k of Object.keys(face)) face[k] += (g[k] - face[k]) * (1 - Math.exp(-dt * (k.startsWith('blink') ? 45 : 20)));
     expr('blinkLeft', face.blinkL); expr('blinkRight', face.blinkR);
     for (const k of ['aa', 'happy', 'relaxed', 'surprised']) expr(k, face[k]);
     if (vrm.lookAt) { vrm.lookAt.yaw = face.yaw; vrm.lookAt.pitch = face.pitch; }
     if (custom) custom.animate(time);
     vrm.update(dt);
+    if (custom) custom.drape(dt);
   }
 
   // ---- 镜头 ----
@@ -163,6 +173,7 @@ export async function createVrmAvatar({ canvas, url, width, height, pixelRatio =
     camera.position.set(view.x + Math.sin(a) * d, view.y, Math.cos(a) * d);
     camera.lookAt(view.x, view.y, 0);
     sun.position.set(0.6 * Math.cos(a) + 2 * Math.sin(a), 1.4, 2 * Math.cos(a) - 0.6 * Math.sin(a));
+    finish.aim(a);
   }
   function resize(w, hh) { renderer.setSize(w, hh, false); canvas.style.width = `${w}px`; canvas.style.height = `${hh}px`; camera.aspect = w / hh; camera.updateProjectionMatrix(); }
   resize(width, height); setView({});
@@ -177,6 +188,8 @@ export async function createVrmAvatar({ canvas, url, width, height, pixelRatio =
     /** 全身入镜的取景：脚的位置不变，长高了就拉远 */
     fitView() { const h = look ? Math.max(2, custom.top(look) + 0.27) : 2 * size; return { x: 0, y: h / 2 - 0.07 * size, h }; },
     update, setView, resize,
+    /** 姿势不变，让布料和头发自己晃 secs 秒停稳（拍照、核对用） */
+    settle(secs) { for (let i = 0; i < secs * 30; i++) { vrm.update(1 / 30); if (custom) custom.drape(1 / 30); } },
     render() { renderer.render(scene, camera); },
     /** frame：{ params, pose:{lm,world}, hands:{left,right}, calibrating }，null = 交还给待机动作 */
     setTracking(frame) { tracking = frame ? { params: frame.params, bones: solver.solve(frame) } : null; return tracking; },
