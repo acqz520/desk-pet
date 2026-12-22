@@ -1,4 +1,4 @@
-// 渲染层：加载 Live2D 模型，眼神跟随、点击互动、拖动、按像素决定是否点击穿透、面捕驱动。
+// 渲染层：加载 Live2D 或 3D（VRM）角色，眼神跟随、点击互动、拖动、按像素决定是否点击穿透、面捕驱动。
 // 在普通浏览器里打开也能跑（没有 window.pet 时跳过和主进程的通信），方便调试。
 (async () => {
   const pet = window.pet || null;
@@ -12,7 +12,30 @@
 
   const canvas = document.getElementById('stage');
   const bubble = document.getElementById('bubble');
-  const app = new PIXI.Application({
+  const is3d = /\.vrm$/i.test(modelUrl);
+  let app, model, avatar;
+  if (is3d) await setup3d(); else await setup2d();
+
+  // ---- 3D 角色 ----
+  async function setup3d() {
+    const { createVrmAvatar } = await import('./vrm-avatar.mjs');
+    avatar = await createVrmAvatar({ canvas, url: modelUrl, width: innerWidth, height: innerHeight });
+    window.addEventListener('resize', () => avatar.resize(innerWidth, innerHeight));
+    let last = performance.now();
+    const loop = (now) => {
+      requestAnimationFrame(loop);
+      if (now - last < 1000 / 30 - 2) return; // 常驻程序，限 30 帧省电
+      avatar.update((now - last) / 1000);
+      last = now;
+      avatar.render();
+    };
+    requestAnimationFrame(loop);
+    window.__pet = { avatar }; // 调试用
+  }
+
+  // ---- 2D 角色（Live2D） ----
+  async function setup2d() {
+  app = new PIXI.Application({
     view: canvas,
     resizeTo: window,
     backgroundAlpha: 0,
@@ -23,7 +46,7 @@
   });
   app.ticker.maxFPS = 30; // 常驻程序，限帧省电
 
-  const model = await PIXI.live2d.Live2DModel.from(modelUrl, { autoInteract: false });
+  model = await PIXI.live2d.Live2DModel.from(modelUrl, { autoInteract: false });
   app.stage.addChild(model);
 
   function layout() {
@@ -35,6 +58,7 @@
   layout();
   window.addEventListener('resize', layout);
   window.__pet = { app, model }; // 调试用
+  }
 
   // ---- 气泡 ----
   let bubbleTimer;
@@ -47,14 +71,19 @@
 
   // ---- 眼神跟随 ----
   // 面捕开着时由面捕接管头和眼，不跟鼠标。
-  if (pet) pet.onCursor(({ x, y }) => { if (!faceParams) model.focus(x, y); });
-  else window.addEventListener('mousemove', (e) => { if (!faceParams) model.focus(e.clientX, e.clientY); });
+  function lookAtCursor(x, y) {
+    if (faceParams) return;
+    if (is3d) avatar.setFocus((x - innerWidth / 2) / 500, (y - innerHeight * 0.2) / 400);
+    else model.focus(x, y);
+  }
+  if (pet) pet.onCursor(({ x, y }) => lookAtCursor(x, y));
+  else window.addEventListener('mousemove', (e) => lookAtCursor(e.clientX, e.clientY));
 
   // ---- 鼠标是否落在角色的不透明像素上 ----
-  const gl = app.renderer.gl;
+  const gl = is3d ? avatar.renderer.getContext() : app.renderer.gl;
   const px = new Uint8Array(4);
   function overModel(x, y) {
-    const r = app.renderer.resolution;
+    const r = is3d ? avatar.renderer.getPixelRatio() : app.renderer.resolution;
     gl.readPixels(Math.floor(x * r), Math.floor(canvas.height - y * r), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
     return px[3] > 10;
   }
@@ -101,13 +130,14 @@
   }, { passive: false });
 
   function onTap(x, y) {
-    const relY = (y - model.y) / (model.height || 1);
+    const relY = is3d ? y / innerHeight + 0.02 : (y - model.y) / (model.height || 1);
     if (relY < 0.25) {
       say('别摸头啦！');
     } else {
       say(LINES[Math.floor(Math.random() * LINES.length)]);
     }
-    model.motion('TapBody', undefined, PIXI.live2d.MotionPriority.FORCE);
+    if (is3d) avatar.wave();
+    else model.motion('TapBody', undefined, PIXI.live2d.MotionPriority.FORCE);
   }
 
   // ---- 面捕 ----
@@ -116,21 +146,26 @@
   let tracker = null;
   let demo = null;
   let starting = false;
-  const core = model.internalModel.coreModel;
-  // 通用参数 → 这个模型自己的参数和部件（Hiyori、Mao 各不相同，见 rigs.js）
-  const rig = PetRigs.detectRig(PetRigs.paramIds(core));
-  console.log('[desk-pet] rig', rig.name);
-  model.internalModel.on('beforeModelUpdate', () => {
-    if (!faceParams) return;
-    const { params, parts } = rig.apply(faceParams);
-    for (const [id, v] of Object.entries(params)) core.setParameterValueById(id, v);
-    // 识别到手臂时由面捕决定显示哪套手臂，不让待机动作切走
-    for (const [id, v] of Object.entries(parts)) core.setPartOpacityById(id, v);
-  });
+  let session = 0; // 加载模型、开摄像头要好几秒，这期间点了关闭或隐藏就作废
+  if (!is3d) {
+    const core = model.internalModel.coreModel;
+    // 通用参数 → 这个模型自己的参数和部件（Hiyori、Mao 各不相同，见 rigs.js）
+    const rig = PetRigs.detectRig(PetRigs.paramIds(core));
+    console.log('[desk-pet] rig', rig.name);
+    model.internalModel.on('beforeModelUpdate', () => {
+      if (!faceParams) return;
+      const { params, parts } = rig.apply(faceParams);
+      for (const [id, v] of Object.entries(params)) core.setParameterValueById(id, v);
+      // 识别到手臂时由面捕决定显示哪套手臂，不让待机动作切走
+      for (const [id, v] of Object.entries(parts)) core.setPartOpacityById(id, v);
+    });
+  }
 
   async function startTracking({ source = 'camera', calibrationFrames = 20 } = {}) {
     if (tracker || starting) return tracker;
     starting = true;
+    const mine = ++session;
+    if (is3d) avatar.recalibrate(); // 上次的零点不带到这次
     say(source === 'camera' ? '正在打开摄像头…' : '正在加载面捕模型…', 10000);
     try {
       const { startFaceTracking, createPortraitDemoSource } = await import('./tracking/face-tracker.mjs');
@@ -139,9 +174,11 @@
         demo = await createPortraitDemoSource('../test/fixtures/portrait.jpg');
         src = demo.canvas;
       }
-      tracker = await startFaceTracking({
+      const started = await startFaceTracking({
         source: src,
         calibrationFrames,
+        fullBody: is3d,
+        onFrame: (f) => { if (is3d) avatar.setTracking(f); },
         onParams: (p) => { faceParams = p; },
         onEvent: (type) => {
           if (type === 'calibrated') say('校准好了，动一动试试～');
@@ -149,6 +186,8 @@
           if (type === 'face-found') say('看到你了', 1500);
         },
       });
+      if (mine !== session) { started.stop(); return null; }
+      tracker = started;
       say(calibrationFrames ? '保持正脸别动，校准中…' : '面捕已开启', 3000);
       if (pet) pet.trackingState(true);
       return tracker;
@@ -163,6 +202,7 @@
   }
 
   function stopTracking() {
+    session += 1;
     if (tracker) tracker.stop();
     if (demo) demo.stop();
     tracker = null;
@@ -177,10 +217,12 @@
         if (tracker) stopTracking();
         else await startTracking({ source: cmd }).catch(() => {});
       } else if (cmd === 'stop') {
+        const was = tracker || starting;
         stopTracking();
-        say('面捕已关闭', 1500);
+        if (was) say('面捕已关闭', 1500);
       } else if (cmd === 'recalibrate' && tracker) {
         tracker.recalibrate();
+        if (is3d) avatar.recalibrate();
         say('保持正脸别动，校准中…', 3000);
       }
     });
@@ -196,6 +238,7 @@
 
   // 启动打个招呼
   setTimeout(() => say('你好呀，我在右下角陪你～'), 800);
+  if (is3d) { console.log('[desk-pet] 3D model loaded', modelUrl, avatar.meta.name); return; }
   const mb = model.getBounds();
   console.log('[desk-pet] model loaded', modelUrl, JSON.stringify({ iw: innerWidth, ih: innerHeight, dpr: devicePixelRatio, x: mb.x, y: mb.y, w: mb.width, h: mb.height, sx: screenX, sy: screenY }));
 })().catch((err) => {

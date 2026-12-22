@@ -11,9 +11,14 @@ const BASE_H = 480;
 const MIN_SCALE = 0.4;
 const MAX_SCALE = 2.5;
 const SIZE_PRESETS = [['小', 0.6], ['中', 1], ['大', 1.5], ['特大', 2]];
-// 内置角色，托盘菜单「角色」里切换（记住选择）。也可用环境变量换成任意模型：PET_MODEL=models/xxx/xxx.model3.json npm start
-const CHARACTERS = [['Mao（手臂能举起、挥手）', 'Mao'], ['Hiyori', 'Hiyori']];
-const modelPath = () => process.env.PET_MODEL || `models/${settings.model}/${settings.model}.model3.json`;
+// 内置角色，托盘菜单「角色」里切换（记住选择）。也可用环境变量换成任意模型：PET_MODEL=models/xxx/xxx.model3.json（或 .vrm） npm start
+const CHARACTERS = [
+  ['3D 女孩（全身、手指、腿都能动）', 'Pixiv', 'models/vrm/Pixiv.vrm'],
+  ['3D 少年 Seed-san', 'Seed-san', 'models/vrm/Seed-san.vrm'],
+  ['2D Mao（手臂能举起、挥手）', 'Mao', 'models/Mao/Mao.model3.json'],
+  ['2D Hiyori', 'Hiyori', 'models/Hiyori/Hiyori.model3.json'],
+];
+const modelPath = () => process.env.PET_MODEL || (CHARACTERS.find((c) => c[1] === settings.model) || CHARACTERS[0])[2];
 const petUrl = () => `pet://app/renderer/index.html?model=${encodeURIComponent('pet://app/' + modelPath())}`;
 
 // 用自定义协议提供项目内文件，渲染层用 fetch/XHR 读模型时不受 file:// 限制。
@@ -29,7 +34,7 @@ let tracking = false; // 面捕是否开着，由渲染层回报
 
 // 用户设置（目前只有缩放），存在 userData/settings.json，重启后保留。
 const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
-let settings = { scale: 1, visible: true, model: 'Mao' };
+let settings = { scale: 1, visible: true, model: 'Pixiv' };
 function loadSettings() {
   try { settings = { ...settings, ...JSON.parse(fs.readFileSync(settingsFile(), 'utf8')) }; } catch { /* 第一次启动没有文件 */ }
 }
@@ -114,7 +119,7 @@ function setPetVisible(visible) {
   } else {
     win.hide();
     // 藏起来时顺手关掉面捕，免得摄像头还亮着
-    if (tracking) sendTracking('stop');
+    sendTracking('stop'); // 正在启动、还没回报的也要停
   }
   settings.visible = visible;
   saveSettings();

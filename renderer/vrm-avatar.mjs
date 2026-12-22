@@ -1,0 +1,166 @@
+// 3D 角色（VRM）：加载、待机动作、把面捕参数和全身识别结果变成表情和骨骼动作。桌宠和演示页共用。
+// 依赖页面先加载 tracking/body-solver.js（全局 BodySolver），并用 importmap 提供 three、three/addons/、@pixiv/three-vrm。
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
+
+const FOV = 20;
+const FINGERS = ['Index', 'Middle', 'Ring', 'Little'];
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+const rad = (d) => (d * Math.PI) / 180;
+const euler = (x, y, z) => new THREE.Quaternion().setFromEuler(new THREE.Euler(x, y, z, 'YXZ'));
+
+export async function createVrmAvatar({ canvas, url, width, height, pixelRatio = window.devicePixelRatio || 1, mirror = true }) {
+  const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, preserveDrawingBuffer: true });
+  renderer.setPixelRatio(pixelRatio);
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 50);
+  const sun = new THREE.DirectionalLight(0xffffff, Math.PI * 0.85);
+  sun.position.set(0.6, 1.4, 2);
+  scene.add(sun, new THREE.AmbientLight(0xffffff, 0.9));
+
+  const loader = new GLTFLoader();
+  loader.register((p) => new VRMLoaderPlugin(p));
+  const gltf = await loader.loadAsync(url);
+  const vrm = gltf.userData.vrm;
+  VRMUtils.removeUnnecessaryVertices(gltf.scene);
+  VRMUtils.rotateVRM0(vrm); // VRM 0.x 默认背对镜头
+  vrm.scene.traverse((o) => { o.frustumCulled = false; });
+  scene.add(vrm.scene);
+  if (vrm.lookAt) { vrm.lookAt.target = null; vrm.lookAt.autoUpdate = false; }
+
+  // ---- 骨骼：T 字姿势下的位置交给换算代码，各模型比例不同也能用 ----
+  const h = vrm.humanoid;
+  h.resetNormalizedPose();
+  vrm.scene.updateMatrixWorld(true);
+  const rest = {}, node = {};
+  for (const name of Object.keys(h.humanBones)) {
+    const n = h.getNormalizedBoneNode(name);
+    if (!n) continue;
+    node[name] = n;
+    rest[name] = n.getWorldPosition(new THREE.Vector3()).toArray();
+  }
+  const full = { ...self.BodySolver.defaultRest(), ...rest };
+  const solver = self.BodySolver.createBodySolver({ mirror, rest: full });
+  const hipsRestY = node.hips.position.y;
+  const feet = ['leftFoot', 'rightFoot', 'leftToes', 'rightToes'].filter((n) => node[n]);
+
+  // ---- 待机姿势 ----
+  const relaxed = {};
+  for (const [side, s] of [['left', 1], ['right', -1]]) {
+    relaxed[side + 'UpperArm'] = euler(0, 0, -s * rad(72));
+    relaxed[side + 'LowerArm'] = euler(0, -s * rad(12), 0);
+    FINGERS.forEach((f, i) => {
+      for (const [seg, a] of [['Proximal', 14], ['Intermediate', 20], ['Distal', 12]]) relaxed[side + f + seg] = euler(0, 0, -s * rad(a + i * 3));
+    });
+  }
+  let time = 0, focus = { x: 0, y: 0 }, wave = 0, nextBlink = 2, tracking = null;
+  const IDENT = new THREE.Quaternion();
+  function idlePose() {
+    const p = { ...relaxed };
+    const br = Math.sin(time * 1.6);
+    p.hips = euler(0, 0, rad(0.8) * Math.sin(time * 0.7));
+    p.spine = euler(rad(1) * br, 0, -rad(0.8) * Math.sin(time * 0.7));
+    p.chest = euler(rad(0.8) * br, 0, 0);
+    p.leftUpperArm = euler(0, 0, -rad(72 + 1.5 * br));
+    p.rightUpperArm = euler(0, 0, rad(72 + 1.5 * br));
+    if (wave > 0) { // 点击时挥挥手（角色左手）
+      const e = Math.min(1, wave * 3, (2.2 - wave) * 4);
+      p.leftUpperArm = euler(0, 0, rad(-72 + 82 * e));
+      p.leftLowerArm = euler(0, 0, rad((75 + 22 * Math.sin(time * 11)) * e));
+      p.leftHand = euler(rad(-85 * e), 0, 0);
+      FINGERS.forEach((f) => ['Proximal', 'Intermediate', 'Distal'].forEach((k) => { p['left' + f + k] = IDENT; }));
+    }
+    return p;
+  }
+
+  // ---- 每帧 ----
+  const current = {};
+  const face = { blinkL: 0, blinkR: 0, aa: 0, happy: 0, relaxed: 0, surprised: 0, yaw: 0, pitch: 0 };
+  const expr = (name, v) => { if (vrm.expressionManager) vrm.expressionManager.setValue(name, clamp(v, 0, 1)); };
+
+  function update(dt) {
+    dt = Math.min(dt, 0.1);
+    time += dt;
+    if (wave > 0) wave = Math.max(0, wave - dt);
+    const target = idlePose();
+    const p = tracking && tracking.params;
+    const bones = tracking && tracking.bones;
+    if (bones) {
+      // 看得见的部位用识别结果，看不见的留在待机姿势
+      if (bones.chest) for (const k of ['hips', 'spine', 'chest']) target[k] = new THREE.Quaternion(...bones[k]);
+      for (const [k, q] of Object.entries(bones)) if (k !== 'headFallback') target[k] = new THREE.Quaternion(...q);
+    }
+    // 头：有脸用面捕角度（+X 转向屏幕右、+Y 抬头、+Z 在画面里顺时针），没脸用耳朵和鼻子估计；都没有就看鼠标
+    let head;
+    if (p) head = euler(-rad(p.ParamAngleY), rad(p.ParamAngleX), -rad(p.ParamAngleZ));
+    else if (bones && bones.headFallback) head = new THREE.Quaternion(...bones.headFallback);
+    else head = euler(rad(focus.y * 14), rad(focus.x * 28), 0);
+    target.neck = IDENT.clone().slerp(head, 0.4);
+    target.head = IDENT.clone().slerp(head, 0.6);
+
+    for (const [name, n] of Object.entries(node)) {
+      const t = target[name] || IDENT;
+      const c = current[name] || (current[name] = t.clone());
+      // 差得少时慢慢跟（压抖动），差得多时快速跟（不拖泥带水）
+      const k = 7 + 16 * Math.min(1, c.angleTo(t) / 0.6);
+      c.slerp(t, 1 - Math.exp(-dt * k));
+      n.quaternion.copy(c);
+    }
+    // 脚踩地：蹲下、抬腿时把胯放到让最低的那只脚正好着地的高度
+    node.hips.position.y = hipsRestY;
+    vrm.scene.updateMatrixWorld(true);
+    const v = new THREE.Vector3();
+    const drop = Math.min(...feet.map((f) => node[f].getWorldPosition(v).y - rest[f][1]));
+    if (Number.isFinite(drop)) node.hips.position.y = hipsRestY - drop;
+
+    // ---- 表情 ----
+    const g = { blinkL: 0, blinkR: 0, aa: 0, happy: 0, relaxed: 0, surprised: 0, yaw: focus.x * 12, pitch: -focus.y * 8 };
+    if (p) {
+      const smile = clamp(p.ParamMouthForm, 0, 1), open = p.ParamMouthOpenY;
+      // 参数里笑的时候眼睛已经压低过（给 Live2D 的笑眼用），这里还原，免得当成半闭眼
+      const eye = (v) => clamp(1 - v / (1 - 0.4 * smile), 0, 1);
+      g.blinkL = eye(p.ParamEyeLOpen); g.blinkR = eye(p.ParamEyeROpen);
+      g.happy = smile * open * 0.85; g.relaxed = smile * (1 - open);
+      g.aa = open * (1 - 0.85 * smile);
+      g.surprised = clamp((p.ParamBrowLY + p.ParamBrowRY) / 2, 0, 1) * 0.5 * (1 - smile);
+      g.yaw = p.ParamEyeBallX * 25; g.pitch = p.ParamEyeBallY * 18;
+    } else {
+      nextBlink -= dt;
+      if (nextBlink < 0.14) g.blinkL = g.blinkR = 1 - Math.abs(nextBlink - 0.07) / 0.07;
+      if (nextBlink < 0) nextBlink = 2 + Math.random() * 3;
+      if (wave > 0) g.relaxed = 1;
+    }
+    for (const k of Object.keys(face)) face[k] += (g[k] - face[k]) * (1 - Math.exp(-dt * (k.startsWith('blink') ? 45 : 20)));
+    expr('blinkLeft', face.blinkL); expr('blinkRight', face.blinkR);
+    for (const k of ['aa', 'happy', 'relaxed', 'surprised']) expr(k, face[k]);
+    if (vrm.lookAt) { vrm.lookAt.yaw = face.yaw; vrm.lookAt.pitch = face.pitch; }
+    vrm.update(dt);
+  }
+
+  // ---- 镜头 ----
+  let view = { x: 0, y: 0.93, h: 2.0 }; // 头顶留出气泡的位置
+  /** x、y：画面中心对准的位置（米），h：画面高度对应多少米。 */
+  function setView(v) {
+    view = { ...view, ...v };
+    const d = view.h / 2 / Math.tan(rad(FOV / 2));
+    camera.position.set(view.x, view.y, d);
+    camera.lookAt(view.x, view.y, 0);
+  }
+  function resize(w, hh) { renderer.setSize(w, hh, false); canvas.style.width = `${w}px`; canvas.style.height = `${hh}px`; camera.aspect = w / hh; camera.updateProjectionMatrix(); }
+  resize(width, height); setView({});
+
+  return {
+    vrm, renderer, camera, solver, node, rest, face,
+    meta: vrm.meta,
+    update, setView, resize,
+    render() { renderer.render(scene, camera); },
+    /** frame：{ params, pose:{lm,world}, hands:{left,right}, calibrating }，null = 交还给待机动作 */
+    setTracking(frame) { tracking = frame ? { params: frame.params, bones: solver.solve(frame) } : null; return tracking; },
+    recalibrate() { solver.recalibrate(); },
+    /** 眼神跟随：-1..1，x 正 = 屏幕右，y 正 = 屏幕下 */
+    setFocus(x, y) { focus = { x: clamp(x, -1, 1), y: clamp(y, -1, 1) }; },
+    wave() { wave = 2.2; },
+    bonePosition(name) { return node[name].getWorldPosition(new THREE.Vector3()).toArray(); },
+  };
+}

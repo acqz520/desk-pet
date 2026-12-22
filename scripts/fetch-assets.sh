@@ -24,6 +24,13 @@ fetch_model Mao
 fetch_model Hiyori
 [ -f vendor/pose_landmarker_lite.task ] || curl -fsSL -o vendor/pose_landmarker_lite.task https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task
 [ -f vendor/face_landmarker.task ] || curl -fsSL -o vendor/face_landmarker.task https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task
+[ -f vendor/pose_landmarker_full.task ] || curl -fsSL -o vendor/pose_landmarker_full.task https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task
+[ -f vendor/hand_landmarker.task ] || curl -fsSL -o vendor/hand_landmarker.task https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task
+# 3D 角色：两个模型文件里写明的授权都是所有人可用、企业可商用、可修改再分发；Seed-san 要求署名 VirtualCast, Inc.
+mkdir -p models/vrm
+[ -f models/vrm/Pixiv.vrm ] || curl -fsSL -o models/vrm/Pixiv.vrm https://raw.githubusercontent.com/pixiv/three-vrm/dev/packages/three-vrm/examples/models/VRM1_Constraint_Twist_Sample.vrm
+[ -f models/vrm/Seed-san.vrm ] || curl -fsSL -o models/vrm/Seed-san.vrm https://raw.githubusercontent.com/vrm-c/vrm-specification/master/samples/Seed-san/vrm/Seed-san.vrm
 mkdir -p test/fixtures
+for f in pose woman_hands victory pointing_up fist thumb_up; do [ -f "test/fixtures/$f.jpg" ] || curl -fsSL -o "test/fixtures/$f.jpg" "https://storage.googleapis.com/mediapipe-assets/$f.jpg"; done
 [ -f test/fixtures/portrait.jpg ] || curl -fsSL -o test/fixtures/portrait.jpg https://storage.googleapis.com/mediapipe-assets/portrait.jpg
-echo "ok: vendor/live2dcubismcore.min.js, vendor/face_landmarker.task, vendor/pose_landmarker_lite.task, models/Mao, models/Hiyori, test/fixtures/portrait.jpg"
+echo "ok: vendor/live2dcubismcore.min.js, vendor/face_landmarker.task, vendor/pose_landmarker_lite.task, models/（Mao、Hiyori、vrm/Pixiv、vrm/Seed-san）, test/fixtures/*.jpg"

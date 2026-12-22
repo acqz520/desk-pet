@@ -16,6 +16,8 @@
     }
     #bubble.show { opacity: 1; }
   </style>
+  <!-- 3D 角色（renderer/vrm-avatar.mjs）用 -->
+  <script type="importmap">{"imports":{"three":"../node_modules/three/build/three.module.min.js","three/addons/":"../node_modules/three/examples/jsm/","@pixiv/three-vrm":"../node_modules/@pixiv/three-vrm/lib/three-vrm.module.min.js"}}</script>
 </head>
 <body>
   <div id="bubble"></div>
@@ -25,6 +27,7 @@
   <script src="../node_modules/pixi.js/dist/browser/pixi.min.js"></script>
   <script src="../node_modules/pixi-live2d-display/dist/cubism4.min.js"></script>
   <script src="tracking/face-mapping.js"></script>
+  <script src="tracking/body-solver.js"></script>
   <script src="rigs.js"></script>
   <script src="renderer.js"></script>
 </body>

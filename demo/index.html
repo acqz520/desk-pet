@@ -10,6 +10,8 @@
     #view { width: min(100vw, 177.78vh); height: auto; aspect-ratio: 16 / 9; display: block; cursor: pointer; }
     #l2d { position: absolute; left: -9999px; top: 0; }
   </style>
+  <!-- 3D 角色（renderer/vrm-avatar.mjs）用 -->
+  <script type="importmap">{"imports":{"three":"../node_modules/three/build/three.module.min.js","three/addons/":"../node_modules/three/examples/jsm/","@pixiv/three-vrm":"../node_modules/@pixiv/three-vrm/lib/three-vrm.module.min.js"}}</script>
 </head>
 <body>
   <!-- 整个画面都画在这一个 canvas 上：看到的就是录下来的 -->
@@ -19,6 +21,7 @@
   <script src="../node_modules/pixi.js/dist/browser/pixi.min.js"></script>
   <script src="../node_modules/pixi-live2d-display/dist/cubism4.min.js"></script>
   <script src="../renderer/tracking/face-mapping.js"></script>
+  <script src="../renderer/tracking/body-solver.js"></script>
   <script src="../renderer/rigs.js"></script>
   <script src="face-rig.js"></script>
   <script src="body-rig.js"></script>

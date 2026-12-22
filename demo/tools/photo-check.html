@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="UTF-8"><title>真实照片 → 3D 角色</title>
+<script type="importmap">{"imports":{"three":"../../node_modules/three/build/three.module.min.js","three/addons/":"../../node_modules/three/examples/jsm/","@pixiv/three-vrm":"../../node_modules/@pixiv/three-vrm/lib/three-vrm.module.min.js"}}</script>
+<script src="../../renderer/tracking/face-mapping.js"></script><script src="../../renderer/tracking/body-solver.js"></script>
+<script src="../face-rig.js"></script><script src="../body-rig.js"></script></head>
+<body><canvas id="c"></canvas>
+<script type="module">
+// 用 test/fixtures 里的真实照片走一遍识别 → 换算 → 3D 角色，左边照片（镜像）右边角色，拼图存到 demo/out/photo-check.jpg。
+// 弓步、双手照走桌宠同一条识别链路；手势照里没有身体，手指用真实识别结果，手臂用假人的举手姿势。
+import { createVrmAvatar } from '../../renderer/vrm-avatar.mjs';
+import { startFaceTracking } from '../../renderer/tracking/face-tracker.mjs';
+import { FilesetResolver, HandLandmarker } from '../../node_modules/@mediapipe/tasks-vision/vision_bundle.mjs';
+const model = new URLSearchParams(location.search).get('model') || 'Pixiv';
+const W = 360, H = 480;
+const avatar = await createVrmAvatar({ canvas: document.getElementById('c'), url: `../../models/vrm/${model}.vrm`, width: W, height: H, pixelRatio: 1 });
+const cells = [], report = {};
+const load = async (n) => { const i = new Image(); i.src = `../../test/fixtures/${n}.jpg`; await i.decode(); return i; };
+const settle = () => { for (let i = 0; i < 60; i++) avatar.update(1 / 30); avatar.render(); };
+const cell = (img) => {
+  const c = document.createElement('canvas'); c.width = W * 2; c.height = H; const g = c.getContext('2d');
+  g.fillStyle = '#eef'; g.fillRect(0, 0, W * 2, H);
+  const s = Math.min(W / img.naturalWidth, H / img.naturalHeight), w = img.naturalWidth * s, h = img.naturalHeight * s;
+  g.save(); g.translate(W, 0); g.scale(-1, 1); g.drawImage(img, (W - w) / 2, (H - h) / 2, w, h); g.restore();
+  g.drawImage(avatar.renderer.domElement, W, 0, W, H); cells.push(c);
+};
+const angle = (q) => q && Math.round((self.BodySolver.math.qangle(q) * 180) / Math.PI);
+const curls = (b, s) => Object.fromEntries(['Index', 'Middle', 'Ring', 'Little'].map((f) => [f, ['Proximal', 'Intermediate', 'Distal'].reduce((n, k) => n + (angle(b[s + f + k]) || 0), 0)]));
+
+for (const [name, view] of [['pose', { y: 0.8, h: 1.9 }], ['woman_hands', { y: 1.15, h: 1.0 }]]) {
+  const img = await load(name);
+  const src = document.createElement('canvas'); const s = 640 / Math.max(img.naturalWidth, img.naturalHeight);
+  src.width = img.naturalWidth * s; src.height = img.naturalHeight * s; src.getContext('2d').drawImage(img, 0, 0, src.width, src.height);
+  let frame = null, n = 0;
+  const t = await startFaceTracking({ source: src, fullBody: true, calibrationFrames: 0, onFrame: (f) => { if (f) { frame = f; n++; } } });
+  for (let i = 0; i < 100 && n < 16; i++) await new Promise((r) => setTimeout(r, 100));
+  report[name] = { frames: n, face: !!t.stats.lastParams, hands: frame && [!!frame.hands.left, !!frame.hands.right], ms: [t.stats.inferMs, t.stats.poseMs, t.stats.handMs].map(Math.round) };
+  t.stop();
+  const r = avatar.setTracking(frame); report[name].bones = r ? Object.keys(r.bones).length : 0;
+  avatar.setView({ x: 0, ...view }); settle(); cell(img);
+}
+
+const fs = await FilesetResolver.forVisionTasks(new URL('../../node_modules/@mediapipe/tasks-vision/wasm', import.meta.url).href);
+const hl = await HandLandmarker.createFromOptions(fs, { baseOptions: { modelAssetPath: '../../vendor/hand_landmarker.task' }, runningMode: 'IMAGE', numHands: 1 });
+const base = await (await fetch('../base-face.json')).json();
+const human = BodyRig.createBodyRig(FaceRig.createRig(base.landmarks, base.width, base.height));
+for (const name of ['victory', 'pointing_up', 'fist', 'thumb_up']) {
+  const img = await load(name); const d = hl.detect(img);
+  // 照片里手心朝镜头、拇指在画面右侧的是右手；拇指朝上那张按识别结果
+  const lm = d.landmarks[0]; const L = d.worldLandmarks[0];
+  const right = (lm[5].x - lm[17].x) > 0 || name === 'thumb_up';
+  const side = right ? 'right' : 'left';
+  const r = human.pose({ [right ? 'armR' : 'armL']: { abd: 40, bend: 125 } });
+  const out = avatar.setTracking({ params: null, pose: { lm: r.wide.pose, world: r.world }, hands: { [side]: L } });
+  const cs = side === 'left' ? 'right' : 'left';
+  report[name] = { label: d.handedness[0][0].categoryName, side, curl: curls(out.bones, cs) };
+  settle(); const p = avatar.bonePosition(cs + 'Hand'); avatar.setView({ x: p[0], y: p[1] + 0.05, h: 0.42 }); avatar.render(); cell(img);
+}
+const out = document.createElement('canvas'); out.width = W * 2 * 3; out.height = H * 2;
+cells.forEach((c, i) => out.getContext('2d').drawImage(c, (i % 3) * W * 2, Math.floor(i / 3) * H));
+const b = await new Promise((f) => out.toBlob(f, 'image/jpeg', 0.88)); await fetch('/__save?path=demo/out/photo-check.jpg', { method: 'POST', body: b });
+window.report = report;
+</script></body></html>

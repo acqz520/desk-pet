@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="UTF-8"><title>VRM 探测</title>
+<script type="importmap">{"imports":{"three":"../../node_modules/three/build/three.module.js","three/addons/":"../../node_modules/three/examples/jsm/","@pixiv/three-vrm":"../../node_modules/@pixiv/three-vrm/lib/three-vrm.module.js"}}</script></head>
+<body style="margin:0;background:#fff"><canvas id="c"></canvas>
+<script type="module">
+// ?model=Pixiv  加载 VRM，window.shot([{label, pose(vrm), cam:[目标高度, 取景高度, 目标x]}], {name, cols}) 拼图存到 demo/out/<name>.jpg
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
+const url = `../../models/vrm/${new URLSearchParams(location.search).get('model') || 'Pixiv'}.vrm`;
+const W = 360, H = 480;
+const r = new THREE.WebGLRenderer({ canvas: document.getElementById('c'), alpha: true, antialias: true, preserveDrawingBuffer: true });
+r.setSize(W, H);
+const scene = new THREE.Scene(); const cam = new THREE.PerspectiveCamera(20, W / H, 0.1, 50);
+const l = new THREE.DirectionalLight(0xffffff, Math.PI); l.position.set(1, 1.5, 2); scene.add(l, new THREE.AmbientLight(0xffffff, 0.6));
+const loader = new GLTFLoader(); loader.register((p) => new VRMLoaderPlugin(p));
+const vrm = (await loader.loadAsync(url)).userData.vrm; VRMUtils.rotateVRM0(vrm); scene.add(vrm.scene);
+Object.assign(window, { THREE, vrm });
+window.shot = async (cases, { name = 'vrm', cols = 4 } = {}) => {
+  const out = document.createElement('canvas'); out.width = W * cols; out.height = H * Math.ceil(cases.length / cols);
+  const c = out.getContext('2d'); c.fillStyle = '#eef'; c.fillRect(0, 0, out.width, out.height); c.font = '700 20px sans-serif'; c.fillStyle = '#c00';
+  for (const [i, k] of cases.entries()) {
+    vrm.humanoid.resetNormalizedPose(); vrm.expressionManager.resetValues();
+    if (k.pose) await k.pose(vrm);
+    for (let n = 0; n < 40; n++) vrm.update(1 / 30);
+    const [y, h, x = 0] = k.cam || [0.8, 1.8]; const d = h / 2 / Math.tan((10 * Math.PI) / 180);
+    cam.position.set(x, y, d); cam.lookAt(x, y, 0); r.render(scene, cam);
+    const px = (i % cols) * W, py = Math.floor(i / cols) * H; c.drawImage(r.domElement, px, py, W, H); c.fillText(k.label, px + 8, py + 24);
+  }
+  const b = await new Promise((f) => out.toBlob(f, 'image/jpeg', 0.88)); await fetch(`/__save?path=demo/out/${name}.jpg`, { method: 'POST', body: b });
+};
+window.ready = true;
+</script></body></html>
