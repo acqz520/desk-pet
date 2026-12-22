@@ -1,5 +1,5 @@
 // 换角色的命令行工具（流程见 .claude/skills/desk-pet-character/SKILL.md）：
-//   npm run character -- inspect <文件.vrm | 文件.model3.json>   授权、骨骼、表情 / 参数齐不齐
+//   npm run character -- inspect <文件.vrm | 网址 | 文件.model3.json>   授权、骨骼、表情 / 参数齐不齐；给网址时只读文件头，下载前就能查
 //   npm run character -- check <模型名>                          3D：真实照片核对 + 外观表情拼图
 //   npm run character -- looks [face,body,…]                  捏脸：每个滑杆两头、表情、衣服、姿势、小动作、随机结果的拼图；可以只拍其中几张
 //   npm run character -- record <模型名>                         录演示视频 + 抽帧拼图
@@ -19,15 +19,32 @@ let bad = 0;
 const ok = (c, msg) => { console.log(`${c ? '✓' : '✗'} ${msg}`); if (!c) bad += 1; };
 const warn = (c, msg) => { if (!c) console.log(`! ${msg}`); };
 
-function inspectVrm(file) {
-  const b = fs.readFileSync(file);
-  if (b.toString('latin1', 0, 4) !== 'glTF') { ok(false, '不是 glb / vrm 文件'); return; }
-  const j = JSON.parse(b.toString('utf8', 20, 20 + b.readUInt32LE(12)));
+/** 读 VRM 文件头里的说明和文件大小。网址只取开头这一段；网站不支持就停下，不把整个文件拉下来 */
+async function vrmHead(src) {
+  const b = /^https?:\/\//.test(src) ? null : fs.readFileSync(src);
+  let size = b ? b.length : 0;
+  const read = async (at, n) => {
+    if (b) return b.subarray(at, at + n);
+    const r = await fetch(src, { headers: { range: `bytes=${at}-${at + n - 1}`, 'accept-encoding': 'identity' } });
+    if (r.status !== 206) { if (r.body) await r.body.cancel(); throw new Error(r.ok ? '这个网站不支持只读开头，要先下载才能体检' : `打不开：HTTP ${r.status}`); }
+    size = Number((r.headers.get('content-range') || '').split('/')[1]) || 0;
+    return Buffer.from(await r.arrayBuffer());
+  };
+  const h = await read(0, 20);
+  if (h.length < 20 || h.toString('latin1', 0, 4) !== 'glTF') throw new Error('不是 glb / vrm 文件');
+  const n = h.readUInt32LE(12);
+  if (n > 3e7) throw new Error('文件头大得不正常，可能损坏');
+  return { j: JSON.parse((await read(20, n)).toString('utf8')), size };
+}
+
+async function inspectVrm(src) {
+  let head; try { head = await vrmHead(src); } catch (e) { ok(false, e.message); return; }
+  const { j, size } = head;
   const v1 = j.extensions?.VRMC_vrm, v0 = j.extensions?.VRM, v = v1 || v0;
   ok(!!v, 'VRM 扩展存在（普通 glb 要先在 Blender 里绑人形骨骼再导出 VRM）');
   if (!v) return;
   const m = v.meta || {};
-  console.log(`  名称 ${m.name || m.title || '（空）'}，作者 ${[].concat(m.authors || m.author || []).join('、') || '（空）'}，VRM ${v1 ? '1.0' : '0.x'}，${(b.length / 1e6).toFixed(1)} MB`);
+  console.log(`  名称 ${m.name || m.title || '（空）'}，作者 ${[].concat(m.authors || m.author || []).join('、') || '（空）'}，VRM ${v1 ? '1.0' : '0.x'}，${(size / 1e6).toFixed(1)} MB`);
   console.log('  授权（文件自带，来源网站另有条款时以更严的为准）：');
   for (const k of ['avatarPermission', 'commercialUsage', 'creditNotation', 'allowRedistribution', 'modification', 'licenseUrl', 'otherLicenseUrl', 'allowedUserName', 'commercialUssageName', 'licenseName', 'otherPermissionUrl']) if (m[k] !== undefined && m[k] !== '') console.log(`    ${k}: ${m[k]}`);
   const bones = new Set(v1 ? Object.keys(v.humanoid.humanBones) : v.humanoid.humanBones.map((x) => x.bone));
@@ -118,7 +135,7 @@ async function record(name) {
   ok(ff('-i', mp4, '-vf', `fps=16/${(rec.total / 30).toFixed(2)},scale=640:-1,tile=4x4`, '-frames:v', '1', sheet), `看图确认：demo/out/${name}-frames.jpg`);
 }
 
-if (cmd === 'inspect' && arg) { if (/\.model3\.json$/.test(arg)) inspectLive2d(arg); else inspectVrm(arg); }
+if (cmd === 'inspect' && arg) { if (/\.model3\.json$/.test(arg)) inspectLive2d(arg); else await inspectVrm(arg); }
 else if (cmd === 'check' && arg) await check(arg);
 else if (cmd === 'looks') await looks();
 else if (cmd === 'record' && arg) await record(arg);
