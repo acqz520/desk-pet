@@ -3,13 +3,15 @@
 //   npm run character -- check <模型名>                          3D：真实照片核对 + 外观表情拼图
 //   npm run character -- looks [face,body,…]                  捏脸：每个滑杆两头、表情、衣服、姿势、小动作、随机结果的拼图；可以只拍其中几张
 //   npm run character -- record <模型名>                         录演示视频 + 抽帧拼图
-// 模型名 = models/vrm/<模型名>.vrm 或 models/<模型名>/<模型名>.model3.json。产物都在 demo/out/。
+//   npm run character -- compare <角色[=标题]…> [--video]         3D：和默认女孩并排拍全身、脸两张图，给人挑；加 --video 再录一段动作
+// 模型名 = models/vrm/<模型名>.vrm 或 models/<模型名>/<模型名>.model3.json；compare 还认 demo/out/trial/ 里试拍的和 .vrm 路径。产物都在 demo/out/。
 import fs from 'node:fs';
 import path from 'node:path';
 import net from 'node:net';
 import { spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { parseCast } from './cast.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(import.meta.url);
@@ -132,20 +134,37 @@ async function looks() {
   console.log('看图确认：demo/out/look-*.jpg（脸、体型、衣服、风格、画风对比、实际样子、姿势、小动作、配饰和随机）');
 }
 
+/** 把 demo/out/frames 里的帧合成视频，再抽几帧拼成一张图：每格宽 w，cols × rows 格 */
+function encode(total, name, t0, [w, cols, rows] = [640, 4, 4]) {
+  const frames = fs.readdirSync(path.join(OUT, 'frames')).filter((f) => f.endsWith('.jpg')).length;
+  ok(frames === total, `${frames}/${total} 帧`);
+  const mp4 = path.join(OUT, `${name}.mp4`), sheet = path.join(OUT, `${name}-frames.jpg`);
+  const ff = (...a) => spawnSync('ffmpeg', ['-loglevel', 'error', '-y', ...a], { stdio: 'inherit' }).status === 0;
+  ok(ff('-framerate', '30', '-i', path.join(OUT, 'frames/%05d.jpg'), '-c:v', 'libx264', '-preset', 'fast', '-pix_fmt', 'yuv420p', '-crf', '20', '-movflags', '+faststart', mp4), `视频 demo/out/${name}.mp4（${(total / 30).toFixed(1)} 秒，用时 ${Math.round((Date.now() - t0) / 1000)} 秒）`);
+  ok(ff('-i', mp4, '-vf', `fps=${cols * rows}/${(total / 30).toFixed(2)},scale=${w}:-1,tile=${cols}x${rows}`, '-frames:v', '1', sheet), `看图确认：demo/out/${name}-frames.jpg`);
+}
+
 async function record(name) {
   const t0 = Date.now();
   const rec = await withServer((base) => page(`${base}/demo/index.html?record=1&model=${encodeURIComponent(name)}`, 'window.__rec && window.__rec.finished && window.__rec', 600));
-  const frames = fs.readdirSync(path.join(OUT, 'frames')).filter((f) => f.endsWith('.jpg')).length;
-  ok(frames === rec.total, `${frames}/${rec.total} 帧`);
-  const mp4 = path.join(OUT, `${name}.mp4`), sheet = path.join(OUT, `${name}-frames.jpg`);
-  const ff = (...a) => spawnSync('ffmpeg', ['-loglevel', 'error', '-y', ...a], { stdio: 'inherit' }).status === 0;
-  ok(ff('-framerate', '30', '-i', path.join(OUT, 'frames/%05d.jpg'), '-c:v', 'libx264', '-preset', 'fast', '-pix_fmt', 'yuv420p', '-crf', '20', '-movflags', '+faststart', mp4), `视频 demo/out/${name}.mp4（${(rec.total / 30).toFixed(1)} 秒，用时 ${Math.round((Date.now() - t0) / 1000)} 秒）`);
-  ok(ff('-i', mp4, '-vf', `fps=16/${(rec.total / 30).toFixed(2)},scale=640:-1,tile=4x4`, '-frames:v', '1', sheet), `看图确认：demo/out/${name}-frames.jpg`);
+  encode(rec.total, name, t0);
+}
+
+async function compare(args) {
+  const { errors, list, video } = parseCast(args, ROOT); for (const e of errors) ok(false, e); if (errors.length) return;
+  const t0 = Date.now(), who = encodeURIComponent(JSON.stringify(list));
+  await withServer(async (base) => {
+    const r = await page(`${base}/demo/tools/cast.html?who=${who}`, 'window.report', 120);
+    ok(r.shots === list.length * 4, `${list.length} 个角色各拍 4 格，用时 ${Math.round((Date.now() - t0) / 1000)} 秒`); warn(!r.cut.length, `有东西伸出画面外：${r.cut.join('、')}`);
+    console.log('看图确认：demo/out/对比-全身.jpg、demo/out/对比-脸.jpg');
+    if (video) { const t1 = Date.now(), v = await page(`${base}/demo/tools/cast.html?who=${who}&video=1`, 'window.report', 300); encode(v.total, '对比-动作', t1, [1200, 2, 6]); }
+  });
 }
 
 if (cmd === 'inspect' && arg) { if (/\.model3\.json$/.test(arg)) inspectLive2d(arg); else await inspectVrm(arg); }
 else if (cmd === 'check' && arg) await check(arg);
 else if (cmd === 'looks') await looks();
 else if (cmd === 'record' && arg) await record(arg);
-else { console.log(fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(0, 6).map((l) => l.replace(/^\/\/ ?/, '')).join('\n')); process.exit(2); }
+else if (cmd === 'compare' && arg) await compare(process.argv.slice(3));
+else { console.log(fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(0, 7).map((l) => l.replace(/^\/\/ ?/, '')).join('\n')); process.exit(2); }
 process.exit(bad ? 1 : 0);

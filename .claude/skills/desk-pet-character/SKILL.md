@@ -30,7 +30,7 @@ description: 给 desk-pet 换角色的完整流程：查授权、体检模型、
 
 ## 3. 接入
 
-用户还没定要哪个时先不接：文件放 `demo/out/trial/<名字>/`（放进 `models/vrm/` 会直接出现在菜单里），用 `PET_MODEL=<文件> npm start` 看，再和默认女孩并排拍图给用户挑，全身一排、脸放大一排。定下来再往下做。
+用户还没定要哪个时先不接：文件放 `demo/out/trial/<名字>/`（放进 `models/vrm/` 会直接出现在菜单里），用 `PET_MODEL=<文件> npm start` 看，再跑 `npm run character -- compare <名字=标题>… --video` 和默认女孩并排拍（一次最多 5 个，图几秒，视频约半分钟；不加 `--video` 只拍图）。完成标准：`demo/out/对比-全身.jpg`、`对比-脸.jpg` 和视频抽帧 `对比-动作-frames.jpg` 都亲自打开看过，再把图和 `对比-动作.mp4` 发给用户，并说清每个能不能商用。用户定下来再往下做。
 
 放到上面的模型路径，再把下载地址加进 `scripts/fetch-assets.sh`（模型不进仓库，换电脑全靠它）。下载地址不能公开时，在 README 写明文件从哪里拿。
 
@@ -50,7 +50,7 @@ description: 给 desk-pet 换角色的完整流程：查授权、体检模型、
 
 ## 5. 录演示视频
 
-`npm run character -- record <模型名>`，约 1 分钟，一次只录一个（共用 `demo/out/frames`）。左边是模拟的真人，右边是角色。完成标准：帧数一致，打开 `<模型名>-frames.jpg` 确认每个动作左右对得上、角色没出画，再把 mp4 发给用户。
+`npm run character -- record <模型名>`，约 1 分钟，一次只录一个（和 `compare --video` 共用 `demo/out/frames`）。左边是模拟的真人，右边是角色。完成标准：帧数一致，打开 `<模型名>-frames.jpg` 确认每个动作左右对得上、角色没出画，再把 mp4 发给用户。
 
 ## 6. 收尾
 

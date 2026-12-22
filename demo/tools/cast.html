@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="UTF-8"><title>几个 3D 角色并排比</title>
+<script type="importmap">{"imports":{"three":"../../node_modules/three/build/three.module.min.js","three/addons/":"../../node_modules/three/examples/jsm/","@pixiv/three-vrm":"../../node_modules/@pixiv/three-vrm/lib/three-vrm.module.min.js"}}</script>
+<script src="../../renderer/tracking/body-solver.js"></script></head>
+<body>
+<script type="module">
+// 同样的姿势、同样的画法，几个角色排成一行给人挑。命令行入口：npm run character -- compare <角色…> [--video]
+// ?who=[{url,name,base}]          拍两张图：demo/out/对比-全身.jpg、demo/out/对比-脸.jpg
+// ?who=…&video=1                  逐帧录一段动作到 demo/out/frames，再由命令行合成视频
+import { createVrmAvatar } from '../../renderer/vrm-avatar.mjs';
+import { freshLook } from '../../renderer/look.mjs';
+import { resolve } from '../../renderer/pose.mjs';
+const Q = new URLSearchParams(location.search), WHO = JSON.parse(Q.get('who')), VIDEO = Q.has('video'), FONT = '"PingFang SC", sans-serif';
+let seed = 11; Math.random = () => (seed = (seed * 16807) % 2147483647) / 2147483647; // 每次录出来都一样
+const post = async (url, canvas, q) => { const r = await fetch(url, { method: 'POST', body: await new Promise((f) => canvas.toBlob(f, 'image/jpeg', q)) }); if (!r.ok) throw new Error(`存不下来：${r.status}`); };
+const board = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, w, h); g.imageSmoothingQuality = 'high'; return { c, g }; };
+// 标题太长就缩小，不压到旁边那列
+const title = (g, text, x, y, px, max) => { g.textAlign = 'center'; g.font = `700 ${px}px ${FONT}`; const w = g.measureText(text).width; if (w > max) g.font = `700 ${(px * max) / w}px ${FONT}`; g.fillText(text, x, y); };
+const load = async (w, h, pixelRatio) => {
+  const out = [];
+  for (const c of WHO) {
+    const a = await createVrmAvatar({ canvas: document.createElement('canvas'), url: c.url, width: w, height: h, pixelRatio }); if (a.customizable) a.setLook(freshLook());
+    const k = a.headScale * (a.customizable ? 1 : a.size); out.push({ ...c, a, k, crown: a.rest.head[1] + 0.2 * k }); // 同一把尺子：头顶（不算耳朵、丝带）到脚底一样高
+  }
+  return out;
+};
+
+async function photos() {
+  const W = 300, H = 420, K = 2, GAP = 24, cast = await load(W, H, K), w = W * K, wide = cast.length * (w + GAP) + GAP, cut = [];
+  const sheet = async (file, head, h, rows) => {
+    const { c, g } = board(wide, 120 + rows.length * (h + GAP) + 80); g.fillStyle = '#1b1b1f'; g.textAlign = 'left'; g.font = `800 48px ${FONT}`; g.fillText(head, GAP, 76);
+    cast.forEach((p, i) => {
+      const x = GAP + i * (w + GAP);
+      rows.forEach(([pose, near], r) => {
+        const y = 120 + r * (h + GAP), { a, k, crown } = p;
+        a.still(pose); for (let q = 0; q < 80; q++) a.update(1 / 30); a.wake(); a.update(1 / 30); // 等姿势、头发、裙子都稳下来
+        if (near) { a.resize(W, W); const at = a.bonePosition('head'); a.setView({ x: at[0], y: at[1] + 0.09 * k, h: 0.43 * k, yaw: 0 }); } else { a.resize(W, H); const vh = crown / 0.87; a.setView({ x: 0, y: vh * 0.468, h: vh, yaw: 0 }); }
+        a.render();
+        if (!near) { const one = document.createElement('canvas'); one.width = w; one.height = h; const o = one.getContext('2d'); o.drawImage(a.renderer.domElement, 0, 0); const drawn = (...b) => o.getImageData(...b).data.some((v, n) => n % 4 === 3 && v > 128); if (drawn(0, 0, w, 1) || drawn(0, 0, 1, h) || drawn(w - 1, 0, 1, h)) cut.push(`${p.name} 第 ${r + 1} 排`); }
+        g.fillStyle = p.base ? '#f0e9dc' : '#e4eeec'; g.beginPath(); g.roundRect(x, y, w, h, 28); g.save(); g.clip(); g.fillRect(x, y, w, h); g.drawImage(a.renderer.domElement, x, y, w, h); g.restore();
+      });
+      g.fillStyle = '#1b1b1f'; title(g, p.name, x + w / 2, c.height - 34, 40, w - 20);
+    });
+    await post(`/__save?path=${encodeURIComponent(`demo/out/${file}.jpg`)}`, c, 0.92);
+  };
+  await sheet('对比-全身', '同样的姿势', H * K, [['peace'], ['shy']]);
+  await sheet('对比-脸', '脸放大：平时 / 笑起来', w, [[resolve('stand', { face: { smile: 0.8 } }), true], [resolve('lean', { face: { smile: 1, joy: 1, open: 0.7, blush: 0.4 } }), true]]);
+  return { shots: cast.length * 4, cut };
+}
+
+async function video() {
+  const W = 300, H = 430, K = 1.6, TOP = 60, FOOT = 72, FPS = 30, w = W * K, h = H * K, wide = w * WHO.length;
+  // 开始秒、字幕、动作、气泡
+  const T = [[0, '平时站着，自己会动'], [2, '跟你打招呼', 'wave', '嗨，今天也在呀～'], [4.7, '点一下身体', 'hop', '今天也辛苦啦～'], [7.3, '再点一下', 'heart', '休息五分钟吧'], [9.9, '摸摸头', 'pat', '头发要乱啦'], [12.4, '连戳几下', 'pout', '哼，不理你了！'], [15.3, '没人理时伸个懒腰', 'stretch'], [18.6, '拎起来晃一晃', 'hold', '放我下来～'], [21.4, '放下', 'drop']];
+  const N = 23 * FPS, cast = await load(W, H, K), { c, g } = board(wide, TOP + h + FOOT), busy = new Set();
+  for (const { a, crown } of cast) { const vh = crown / 0.76; a.setView({ x: 0, y: vh * 0.45, h: vh, yaw: 0 }); a.still(null); for (let q = 0; q < 60; q++) a.update(1 / FPS); }
+  const bubble = (t, x, y) => { g.textAlign = 'center'; g.font = `500 21px ${FONT}`; const b = g.measureText(t).width + 36; for (const [dy, color] of [[3, 'rgba(40,30,70,.10)'], [0, '#fff']]) { g.fillStyle = color; g.beginPath(); g.roundRect(x - b / 2, y + dy, b, 44, 19); g.fill(); } g.fillStyle = '#33323a'; g.fillText(t, x, y + 30); };
+  await fetch('/__frames/reset', { method: 'POST' });
+  let step = -1, held = false, lift = 0;
+  for (let i = 0; i < N; i++) {
+    const t = i / FPS;
+    while (step + 1 < T.length && t >= T[step + 1][0]) { step++; const e = T[step][2]; if (e === 'hold' || e === 'drop') held = e === 'hold'; for (const { a } of cast) if (e === 'hold' || e === 'drop') a.hold(held); else if (e) a.play(e); }
+    const since = t - T[step][0], f = (Math.PI * 2) / 1.25, ease = held ? Math.min(1, since / 0.35) * Math.min(1, (2.8 - since) / 0.3) : 0, dx = 50 * Math.sin(f * since) * ease, v = 50 * f * Math.cos(f * since) * ease; lift += ((held ? 30 : 0) - lift) * 0.25;
+    cast.forEach(({ a, name, base }, n) => {
+      if (held) a.drag((v / K) * a.metersPerPoint); a.update(1 / FPS); a.render();
+      const x = n * w; g.save(); g.beginPath(); g.rect(x, 0, w, TOP + h); g.clip(); g.fillStyle = base ? '#f0e9dc' : '#e4eeec'; g.fillRect(x, 0, w, TOP + h); g.drawImage(a.renderer.domElement, x + dx, TOP - lift, w, h);
+      if (T[step][3] && since < 2.3) bubble(T[step][3], x + w / 2, TOP + 6);
+      g.fillStyle = base ? '#8a7a5c' : '#24594f'; title(g, name, x + w / 2, 40, 27, w - 24); g.restore();
+    });
+    g.fillStyle = '#24312f'; g.fillRect(0, TOP + h, wide, FOOT); g.fillStyle = '#ffd65c'; g.fillRect(0, TOP + h, (wide * i) / N, 5); g.fillStyle = '#fff'; title(g, T[step][1], wide / 2, TOP + h + 47, 32, wide - 40);
+    const p = post(`/__frame?i=${i}`, c, 0.93).then(() => busy.delete(p)); busy.add(p); if (busy.size > 6) await Promise.race(busy);
+  }
+  await Promise.all(busy); return { total: N };
+}
+window.report = await (VIDEO ? video() : photos());
+</script></body></html>
