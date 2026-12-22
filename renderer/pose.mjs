@@ -58,9 +58,9 @@ export function twoBone(root, target, d1, d2, flex, pole) {
   return { q1: align(d1.clone().normalize(), flex, u, g2), q2: align(d2.clone().normalize(), flex, w, g2.clone().multiplyScalar(c).addScaledVector(u, -s)), joint, end };
 }
 
-/** 换算一整套姿势。p：resolve() 出来的完整姿势；body：{ rest, place(seg, p) }。返回 { bones: {骨骼名: Quaternion}, hips: Vector3 } */
+/** 换算一整套姿势。p：resolve() 出来的完整姿势；body：{ rest, place(seg, p), clear?(手腕, 指尖朝向) }，clear 让手避开裙子（clearance.mjs）。返回 { bones: {骨骼名: Quaternion}, hips: Vector3 } */
 export function solvePose(p, body) {
-  const { rest, place } = body, bones = {}, V = (n) => new Vector3(...rest[n]);
+  const { rest, place, clear } = body, bones = {}, V = (n) => new Vector3(...rest[n]);
   const legLen = (r) => Math.hypot(...r.leftUpperLeg.map((v, i) => v - r.leftLowerLeg[i])) + Math.hypot(...r.leftLowerLeg.map((v, i) => v - r.leftFoot[i]));
   const k = legLen(rest) / legLen(REST);
 
@@ -96,14 +96,14 @@ export function solvePose(p, body) {
   Rw.head = Rw[hu].clone().multiply(bones.head); Pw.head = Pw[hu].clone().add(V('head').sub(V(hu)).applyQuaternion(Rw[hu]));
   Rw.face = Rw[top]; Pw.face = Pw.head; // 'face'：脸旁边的位置，但转头时不跟着转（比耶的手不会扫到脸前面）
   const seg = (n) => (Rw[n] ? n : n === 'upperChest' || n === 'chest' ? top : 'hips');
-  const toWorld = (n, pt) => { const g = seg(n); if (n === 'face') return new Vector3(...place('head', pt)).sub(V('head')).applyQuaternion(Rw.face).add(Pw.face); return new Vector3(...place(n, pt)).sub(V(g)).applyQuaternion(Rw[g]).add(Pw[g]); };
+  const toWorld = (n, pt, point) => { const g = seg(n), at = place(n === 'face' ? 'head' : n, pt); if (n === 'face') return new Vector3(...at).sub(V('head')).applyQuaternion(Rw.face).add(Pw.face); return new Vector3(...(clear && /hips|spine/.test(n) ? clear(at, point) : at)).sub(V(g)).applyQuaternion(Rw[g]).add(Pw[g]); };
 
   // 手臂
   for (const side of ['left', 'right']) {
     const s = side === 'left' ? 1 : -1, a = p[side], [an, ...pt] = a.to, dir = (v, n) => new Vector3(...v).applyQuaternion(n === 'face' ? Rw.face : Rw[seg(n)]).normalize();
     // touch：离手腕这么远的地方（掌心、指尖）要正好碰到脸或帽子。头变大、手变小以后，保证碰到的还是同一个地方
     const pl = Math.hypot(...a.point), k0 = REST[side + 'Hand'], hs = place(side + 'Hand', [k0[0] + 1, k0[1], k0[2]])[0] - place(side + 'Hand', k0)[0];
-    const target = a.touch ? toWorld(an, pt.map((v, i) => v + (a.point[i] / pl) * a.touch)).addScaledVector(dir(a.point, an), -a.touch * hs) : toWorld(an, pt);
+    const target = a.touch ? toWorld(an, pt.map((v, i) => v + (a.point[i] / pl) * a.touch)).addScaledVector(dir(a.point, an), -a.touch * hs) : toWorld(an, pt, a.point);
     const hasSh = !!rest[side + 'Shoulder'], sh0 = V(hasSh ? side + 'Shoulder' : side + 'UpperArm').sub(V(top)).applyQuaternion(Rw[top]).add(Pw[top]);
     const armOff = V(side + 'UpperArm').sub(hasSh ? V(side + 'Shoulder') : V(side + 'UpperArm'));
     // 手举高时肩膀跟着抬，往前伸时肩膀跟着往前

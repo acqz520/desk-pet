@@ -3,10 +3,12 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
-import { createFinish } from './finish.mjs';
+import { clampEdges, createFinish } from './finish.mjs';
+import { animeLook, averageColor, isVroid } from './vroid.mjs';
+import { createClearance } from './clearance.mjs';
 import { canCustomize, createCustomizer } from './vrm-custom.mjs';
 import { sanitizeLook } from './look.mjs';
-import { PART_NAMES, faceParts, facePresets, faceTargets, gaze, readFaceTraits } from './vrm-face.mjs';
+import { PART_NAMES, faceParts, facePresets, faceTargets, gaze, readFaceTraits, weakGrin } from './vrm-face.mjs';
 import { REST } from './pose.mjs';
 import { createDirector, createMotion } from './motion.mjs';
 import { createEffects } from './effects.mjs';
@@ -34,6 +36,7 @@ export async function createVrmAvatar({ canvas, url, width, height, pixelRatio =
   VRMUtils.removeUnnecessaryVertices(gltf.scene);
   VRMUtils.rotateVRM0(vrm); // VRM 0.x 默认背对镜头
   vrm.scene.traverse((o) => { o.frustumCulled = false; });
+  clampEdges(vrm.scene);
   scene.add(vrm.scene);
   if (vrm.lookAt) { vrm.lookAt.target = null; vrm.lookAt.autoUpdate = false; }
 
@@ -75,13 +78,34 @@ export async function createVrmAvatar({ canvas, url, width, height, pixelRatio =
 
   // ---- 捏脸 ----
   const custom = canCustomize(vrm) ? createCustomizer(vrm, node) : null; // 要趁还是 T 字姿势时记录原始状态
-  const finish = createFinish({ renderer, scene, sun, ambient, root: vrm.scene });
-  let anime = false; vrm.scene.traverse((o) => { if ([].concat(o.material || []).some((m) => m.isMToonMaterial)) anime = true; });
+  const finish = createFinish({ renderer, scene, sun, ambient, root: vrm.scene, ownHair: !custom });
+  const toons = []; vrm.scene.traverse((o) => { for (const m of [].concat(o.material || [])) if (m.isMToonMaterial) toons.push(m); });
+  const anime = toons.length > 0; let headK = 1;
   if (!anime) finish.realistic();
+  else if (!custom && isVroid(toons.map((m) => m.name))) { // VRoid 做的现成角色不能捏脸，画法和比例跟捏脸的女孩默认一样：原样的光太亮，脸会冲成黄白
+    headK = animeLook(vrm, toons);
+    const [skin, hair] = [/Face_\d+_SKIN/, /_HAIR/].map((re) => averageColor(toons.find((m) => re.test(m.name))));
+    finish.tones(skin, hair); finish.chin(rest.neck[1]); finish.apply(true);
+  }
   let look = null;
   // ---- 平时的姿势和小动作（pose.mjs、motion.mjs） ----
   const director = createDirector(), effects = createEffects(scene);
-  const motion = createMotion({ rest, place: custom ? custom.place : (seg, p) => p.map((v, i) => rest[seg][i] + size * (v - REST[seg][i])) });
+  /** 身体和衣服的面（T 字姿势），手臂、头发、尾巴这类配饰不算 */
+  function trunk() {
+    const limbs = new Set(['head', 'leftShoulder', 'rightShoulder', 'leftUpperArm', 'rightUpperArm'].map((n) => h.getRawBoneNode(n))), known = new Map(), out = [], v = new THREE.Vector3();
+    const skip = (b) => { if (!b) return false; if (!known.has(b)) known.set(b, limbs.has(b) || skip(b.parent)); return known.get(b); };
+    vrm.scene.traverse((o) => {
+      if (!o.isSkinnedMesh || !o.geometry.index || /^acc/i.test([].concat(o.material)[0].name)) return;
+      const { index, attributes: { position: p, skinIndex: j, skinWeight: w } } = o.geometry, seen = new Map();
+      const at = (i) => { if (!seen.has(i)) { let k = 0; for (let q = 1; q < 4; q++) if (w.getComponent(i, q) > w.getComponent(i, k)) k = q; seen.set(i, skip(o.skeleton.bones[j.getComponent(i, k)]) ? null : v.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld).toArray()); } return seen.get(i); };
+      for (let i = 0; i < index.count; i += 3) { const t = [0, 1, 2].map((q) => at(index.getX(i + q))); if (t.every(Boolean)) out.push(t); }
+    });
+    return out;
+  }
+  const motion = createMotion(custom ? { rest, place: custom.place } : {
+    rest, place: (seg, p) => p.map((v, i) => rest[seg][i] + size * (seg === 'head' ? headK : 1) * (v - REST[seg][i])),
+    clear: createClearance(trunk(), { axis: [rest.hips[0], rest.hips[2]], span: [rest.hips[1] - 0.24 * size, rest.hips[1] + 0.15 * size], k: size }),
+  });
   const swing = { a: 0, v: 0, to: 0 }; // 被拎着时身子像钟摆一样晃
   let fade = 0; const from = {}, fromHips = new THREE.Vector3(); // 在面捕和待机之间切换时的过渡
   const glance = { x: 0, y: 0, next: 1 };
@@ -109,6 +133,7 @@ export async function createVrmAvatar({ canvas, url, width, height, pixelRatio =
   // VRoid 模型的脸有几十个细分部件（笑眼、眯眼、虎牙……），直接用它们拼神态
   const partMeshes = [], parts = Object.fromEntries(PART_NAMES.map((n) => [n, 0])), bound = new Set();
   vrm.scene.traverse((o) => { if (!o.morphTargetDictionary) return; const at = {}; for (const [k, i] of Object.entries(o.morphTargetDictionary)) { const n = (k.match(/Fcl_(\w+)$/) || [])[1]; if (n in parts) at[n] = i; } if ('EYE_Joy_L' in at) partMeshes.push([o, at]); });
+  const mouth = partMeshes.find(([o]) => /FaceMouth/.test([].concat(o.userData.toon || o.material)[0].name)), weak = mouth ? weakGrin(mouth[0].geometry.morphAttributes.position[mouth[1].MTH_Joy], size) : 0;
   for (const e of vrm.expressionManager ? vrm.expressionManager.expressions : []) for (const b of e.binds || e._binds || []) if (Number.isInteger(b.index)) for (const [o, at] of partMeshes) for (const n in at) if (at[n] === b.index && (b.primitives || []).includes(o)) bound.add(n);
 
   function update(dt) {
@@ -132,7 +157,7 @@ export async function createVrmAvatar({ canvas, url, width, height, pixelRatio =
       // 头歪着、转着的时候，眼睛仍看向你（或者看鼠标）
       const see = now.look ? { x: now.look[0], y: -now.look[1] } : { x: focus.x * 0.6 - head[1] / 26, y: -focus.y * 0.6 + head[0] / 30 };
       g = { blinkL: blink, blinkR: blink, aa: 0, happy: 0, relaxed: 0, surprised: 0, blush: f.blush || 0, ...gaze(clamp(see.x + glance.x, -1, 1), clamp(see.y + glance.y, -1, 1), traits) };
-      if (partMeshes.length) { fp = faceParts(f, face.blinkL, face.blinkR); g.blinkL = g.blinkR = blink; } else { const q = facePresets(f, traits); Object.assign(g, q, { blinkL: Math.max(q.blinkL, blink * (1 - q.happy)), blinkR: Math.max(q.blinkR, blink * (1 - q.happy)) }); }
+      if (partMeshes.length) { fp = faceParts(f, face.blinkL, face.blinkR, weak); g.blinkL = g.blinkR = blink; } else { const q = facePresets(f, traits); Object.assign(g, q, { blinkL: Math.max(q.blinkL, blink * (1 - q.happy)), blinkR: Math.max(q.blinkR, blink * (1 - q.happy)) }); }
     }
     if (!anime) g.relaxed = Math.max(g.relaxed, 0.3 * clamp(1 - g.aa - g.happy - g.surprised, 0, 1)); // 真人脸完全没表情时像在生气，留一点笑意
     for (const k of Object.keys(face)) face[k] += (g[k] - face[k]) * (1 - Math.exp(-dt * (k.startsWith('blink') ? 45 : k === 'blush' ? 5 : 20)));
@@ -148,7 +173,7 @@ export async function createVrmAvatar({ canvas, url, width, height, pixelRatio =
     if (custom) custom.drape(dt);
 
     // ---- 漫画符号、影子 ----
-    const hp = node.head.getWorldPosition(new THREE.Vector3()), k = custom ? custom.headScale() : size;
+    const hp = node.head.getWorldPosition(new THREE.Vector3()), k = custom ? custom.headScale() : size * headK;
     for (const f of now.fx) effects.spawn(f, { k, size: clamp(view.h / 1.35, 1, 1.5) }); // 镜头远时符号画大一点，小窗口里也看得清
     const low = Math.min(...feet.map((f) => node[f].getWorldPosition(new THREE.Vector3()).y - rest[f][1]));
     effects.update(dt, { x: hp.x, y: hp.y + 0.08 * k, z: hp.z, k }, { x: node.hips.position.x * 0.5, z: 0.01, lift: Number.isFinite(low) ? Math.max(0, low) : 0, w: 0.52 * size * (look && look.picks.ratio === 'chibi' ? 0.85 : 1) });
@@ -220,9 +245,9 @@ export async function createVrmAvatar({ canvas, url, width, height, pixelRatio =
     /** 屏幕上一个点对应多少米 */
     get metersPerPoint() { return view.h / (renderer.domElement.height / renderer.getPixelRatio()); },
     /** 头比原来大几倍 */
-    get headScale() { return custom ? custom.headScale() : 1; },
+    get headScale() { return custom ? custom.headScale() : headK; },
     /** 画面上的一点（0..1，左上角为 0,0）落在头上还是身上 */
-    partAt(x, y) { const k = custom ? custom.headScale() : size, p = node.head.getWorldPosition(new THREE.Vector3()); p.y += 0.09 * k; const wide = view.h * camera.aspect; return Math.hypot((x - 0.5) * wide - (p.x - view.x), (0.5 - y) * view.h - (p.y - view.y)) < 0.135 * k ? 'head' : 'body'; },
+    partAt(x, y) { const k = custom ? custom.headScale() : size * headK, p = node.head.getWorldPosition(new THREE.Vector3()); p.y += 0.09 * k; const wide = view.h * camera.aspect; return Math.hypot((x - 0.5) * wide - (p.x - view.x), (0.5 - y) * view.h - (p.y - view.y)) < 0.135 * k ? 'head' : 'body'; },
     originalColor(id) { return custom && custom.originalColor(id); },
     /** 全身入镜的取景：脚的位置不变，长高了就拉远 */
     fitView() {

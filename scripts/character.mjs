@@ -34,7 +34,14 @@ async function vrmHead(src) {
   if (h.length < 20 || h.toString('latin1', 0, 4) !== 'glTF') throw new Error('不是 glb / vrm 文件');
   const n = h.readUInt32LE(12);
   if (n > 3e7) throw new Error('文件头大得不正常，可能损坏');
-  return { j: JSON.parse((await read(20, n)).toString('utf8')), size };
+  const j = JSON.parse((await read(20, n)).toString('utf8')); return { j, size, view: (i) => { const v = j.bufferViews[i]; return v.byteLength > 1e7 ? null : read(28 + n + (v.byteOffset || 0), v.byteLength); } };
+}
+/** 文件自带的头像。转存的副本可能换过头发、衣服，光看文件名会认错角色 */
+async function saveThumb({ j, view }, name) {
+  const v1 = j.extensions.VRMC_vrm, t = v1 ? v1.meta?.thumbnailImage : j.textures?.[j.extensions.VRM.meta?.texture]?.source, at = j.images?.[t]?.bufferView;
+  const b = at === undefined ? null : await view(at), ext = !b ? '' : b.toString('hex', 0, 4) === '89504e47' ? 'png' : b.toString('hex', 0, 3) === 'ffd8ff' ? 'jpg' : ''; if (!ext) return '';
+  const file = `demo/out/头像-${name.replace(/[^\p{L}\p{N}-]+/gu, '_').replace(/^_+|_+$/g, '').slice(0, 60) || '未命名'}.${ext}`;
+  fs.mkdirSync(OUT, { recursive: true }); fs.writeFileSync(path.join(ROOT, file), b); return file;
 }
 
 async function inspectVrm(src) {
@@ -45,6 +52,7 @@ async function inspectVrm(src) {
   if (!v) return;
   const m = v.meta || {};
   console.log(`  名称 ${m.name || m.title || '（空）'}，作者 ${[].concat(m.authors || m.author || []).join('、') || '（空）'}，VRM ${v1 ? '1.0' : '0.x'}，${(size / 1e6).toFixed(1)} MB`);
+  const thumb = await saveThumb(head, String(m.name || m.title || '')); console.log(thumb ? `  头像 ${thumb}：先看一眼是不是要的角色，转存的副本可能换过头发、衣服` : '  文件没带头像，下载后先看一眼是不是要的角色');
   console.log('  授权（文件自带，来源网站另有条款时以更严的为准）：');
   for (const k of ['avatarPermission', 'commercialUsage', 'creditNotation', 'allowRedistribution', 'modification', 'licenseUrl', 'otherLicenseUrl', 'allowedUserName', 'commercialUssageName', 'licenseName', 'otherPermissionUrl']) if (m[k] !== undefined && m[k] !== '') console.log(`    ${k}: ${m[k]}`);
   const bones = new Set(v1 ? Object.keys(v.humanoid.humanBones) : v.humanoid.humanBones.map((x) => x.bone));

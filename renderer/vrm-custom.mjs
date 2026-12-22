@@ -6,6 +6,7 @@ import { bodyScales, sanitizeLook, shapeOf, warpFace, warpHairY, warpHairZ } fro
 import { buildAccessories } from './accessories.mjs';
 import { createWardrobe, drawIcon, drawPattern } from './wardrobe.mjs';
 import { createCloth } from './cloth-sim.mjs';
+import { createPeek, drawMouth, isBrow } from './vroid.mjs';
 
 const V = (a) => new THREE.Vector3(...a);
 // 骨骼名 → 属于哪一段（辅助骨、袖口、头发按名字归到最近的一段）。顺序有讲究：先匹配更具体的。
@@ -88,17 +89,7 @@ export function createCustomizer(vrm, normalized) {
     }
     if (kind !== 'iris' && kind !== 'brow') g.setAttribute('aTone', new THREE.BufferAttribute(tone, 3));
   }
-  // 眉毛和睫毛透过刘海隐约可见（动漫常用画法），不然表情有一半被头发挡住
-  const peek = [];
-  for (const m of [...meshes]) {
-    const src = [].concat(m.o.material)[0]; if (!/FaceBrow|FaceEyeline/.test(src.name)) continue;
-    const mat = src.clone(); mat.name = `PEEK_${src.name}`; mat.transparent = true; mat.opacity = 0.42; mat.depthWrite = false;
-    const own = mat.onBeforeCompile, key = mat.customProgramCacheKey;
-    mat.onBeforeCompile = (s, r) => { own(s, r); s.vertexShader = s.vertexShader.replace('#include <logdepthbuf_vertex>', '#include <logdepthbuf_vertex>\n{ vec4 q = projectionMatrix * vec4( mvPosition.xy, mvPosition.z + .034, 1. ); gl_Position.z = q.z / q.w * gl_Position.w; }'); }; // 只往镜头方向提前 3.4 厘米：压过刘海，压不过手和帽子
-    mat.customProgramCacheKey = () => `${key()},peek`;
-    const o = new THREE.SkinnedMesh(m.g, mat); o.name = 'peek'; o.frustumCulled = false; o.renderOrder = 30; o.visible = false; m.o.parent.add(o); o.bind(m.o.skeleton, m.o.bindMatrix);
-    o.morphTargetInfluences = m.o.morphTargetInfluences; o.morphTargetDictionary = null; peek.push({ o, mat, src });
-  }
+  const peek = meshes.filter((m) => isBrow([].concat(m.o.material)[0].name)).map((m) => createPeek(m.o)); for (const p of peek) p.o.visible = false;
 
   const springs = vrm.springBoneManager;
   const joints = springs ? [...springs.joints].map((j) => ({ j, r: j.settings.hitRadius })) : [];
@@ -200,7 +191,7 @@ export function createCustomizer(vrm, normalized) {
       const col = (hex, a = 1) => { const k = new THREE.Color(hex).toArray().map((v, i) => Math.min(1, v / f[i])), g = new THREE.Color(...k); return `rgba(${g.getHexString().match(/../g).map((q) => parseInt(q, 16)).join()},${a})`; };
       const at = (u, v) => [u * S, v * S];
       if (blush) for (const u of [0.335, 0.665]) { const [px, py] = at(u, 0.645), g = x.createRadialGradient(0, 0, 0, 0, 0, 78); g.addColorStop(0, col('#f0607a', 0.6 * blush)); g.addColorStop(1, col('#f0607a', 0)); x.save(); x.translate(px, py); x.scale(1, 0.62); x.fillStyle = g; x.fillRect(-90, -90, 180, 180); x.restore(); }
-      if (art && !lip) { x.strokeStyle = col('#a8483f', 0.75); x.lineCap = 'round'; x.lineWidth = 4.5; x.beginPath(); x.moveTo(...at(0.448, 0.7565)); x.lineTo(...at(0.552, 0.7565)); x.stroke(); } // 嘴的线画深一点，小尺寸下也看得清在笑
+      if (art && !lip) drawMouth(x, S, col('#a8483f', 0.75));
       if (lip) { x.strokeStyle = col(lip, 0.92); x.lineCap = 'round'; x.lineWidth = 13; x.beginPath(); x.moveTo(...at(0.45, 0.757)); x.quadraticCurveTo(...at(0.5, 0.768), ...at(0.55, 0.757)); x.stroke(); }
       if (has('freckles')) { x.fillStyle = col('#a8623c', 0.55); for (const s of [-1, 1]) for (const [a, b, q] of [[0.1, 0.61, 4], [0.125, 0.635, 5], [0.15, 0.612, 4], [0.175, 0.64, 5], [0.2, 0.618, 4], [0.145, 0.662, 4], [0.188, 0.668, 4]]) { x.beginPath(); x.arc(...at(0.5 + s * a, b), q, 0, 7); x.fill(); } }
       if (has('mole')) { x.fillStyle = col('#4a2a22', 0.95); x.beginPath(); x.arc(...at(0.7, 0.612), 6.5, 0, 7); x.fill(); }

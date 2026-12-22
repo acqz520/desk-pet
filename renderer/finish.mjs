@@ -15,7 +15,17 @@ const KIND = {
   cloth: { shade: C3(0.68, 0.61, 0.78), line: C3(0.46, 0.4, 0.54), toony: 0.88, shift: -0.1, flat: 0, warm: 0.08, rim: 0.2, w: 1, lit: 1 },
   acc: { shade: C3(0.68, 0.58, 0.74), line: C3(0.46, 0.4, 0.54), toony: 0.88, shift: -0.08, flat: 0, warm: 0.08, rim: 0.12, w: 0.9, lit: 1 },
 };
-const kindOf = (name) => (/^ACC/.test(name) ? 'acc' : /Face_\d+_SKIN/.test(name) ? 'face' : /SKIN/.test(name) ? 'skin' : /HAIR/i.test(name) ? 'hair' : /EyeIris|EyeWhite|EyeHighlight/.test(name) ? 'eye' : /FaceBrow|Eyeline|Eyelash|FaceMouth/.test(name) ? 'lash' : 'cloth');
+const kindOf = (name) => (/^ACC/i.test(name) ? 'acc' : /Face_\d+_SKIN/.test(name) ? 'face' : /SKIN/.test(name) ? 'skin' : /HAIR/i.test(name) ? 'hair' : /EyeIris|EyeWhite|EyeHighlight/.test(name) ? 'eye' : /FaceBrow|Eyeline|Eyelash|FaceMouth/.test(name) ? 'lash' : 'cloth');
+/** 贴图坐标没出界的方向改成不首尾相接，不然镂空的边上会混进另一头的颜色：发梢、丝带尖外面飘着几个小点 */
+export function clampEdges(root) {
+  const inside = new Map(); // 贴图 → [横向, 纵向] 是否一直在 0..1 里，几个网格共用时要都满足
+  root.traverse((o) => {
+    const t = o.isMesh && o.geometry.attributes.uv; if (!t) return;
+    const lo = [9, 9], hi = [-9, -9]; for (const i of o.geometry.index ? o.geometry.index.array : Array(t.count).keys()) [t.getX(i), t.getY(i)].forEach((v, k) => { lo[k] = Math.min(lo[k], v); hi[k] = Math.max(hi[k], v); });
+    for (const m of [].concat(o.material)) for (const id of ['map', 'shadeMultiplyTexture', 'emissiveMap']) if (m[id]) inside.set(m[id], [0, 1].map((k) => lo[k] >= -0.001 && hi[k] <= 1.001 && (inside.get(m[id]) || [1, 1])[k]));
+  });
+  for (const [x, [s, t]] of inside) { if (s) x.wrapS = THREE.ClampToEdgeWrapping; if (t) x.wrapT = THREE.ClampToEdgeWrapping; x.needsUpdate = true; }
+}
 /** 针织的衣服画出针脚，其余布料保持干净 */
 const KNIT = [[/^衣服_turtle/, 0.0085], [/^衣服_scarf/, 0.0085]];
 
@@ -73,7 +83,8 @@ function shrink(tex, max) {
 }
 
 
-export function createFinish({ renderer, scene, sun, ambient, root }) {
+/** ownHair：头发全是模型自带的；捏脸会另外加马尾，那些不往脸上投影 */
+export function createFinish({ renderer, scene, sun, ambient, root, ownHair = false }) {
   let on = false, real = false, rim = null;
   const toonLight = { sun: sun.intensity, ambient: ambient.intensity };
   const painted = new Map(); // 原材质 → 插画版
@@ -107,6 +118,7 @@ export function createFinish({ renderer, scene, sun, ambient, root }) {
     for (const k of ['map', 'normalMap', 'emissiveMap']) if (m[k] !== toon[k]) { m[k] = toon[k]; m.needsUpdate = true; }
     m.shadeMultiplyTexture = toon.map; m.color.copy(toon.color).multiplyScalar(K.lit); m.shadeColorFactor.copy(m.color).multiply(kind === 'hair' ? hairShade : K.shade); m.emissive.copy(toon.emissive); m.emissiveIntensity = toon.emissiveIntensity;
     m.shadingToonyFactor = K.toony; m.shadingShiftFactor = K.shift; m.parametricRimColorFactor.setRGB(0, 0, 0);
+    m.update(0); // 镂空的门槛要靠它写进着色器，而加载时只有原材质会自动写
     if (toon.isOutline) { m.outlineColorFactor.copy(K.line); m.outlineLightingMixFactor = 1; m.outlineWidthMode = 'worldCoordinates'; m.userData.w = K.w; m.outlineWidthFactor = width(K.w); }
     return m;
   }
@@ -163,7 +175,7 @@ export function createFinish({ renderer, scene, sun, ambient, root }) {
         o.userData.toon = o.material; o.material = made.length > 1 ? made : made[0];
         // 脸不给自己投影，不然鼻子和眼窝会脏；帽子、耳机这类大件也不投，帽檐的影子横在脸上像戴了面罩
         if (kind === 'acc' && !o.geometry.boundingSphere) o.geometry.computeBoundingSphere();
-        const own = !!o.geometry.attributes.aTone; if (kind === 'hair' && own) o.customDepthMaterial = hairDepth;
+        const own = ownHair || !!o.geometry.attributes.aTone; if (kind === 'hair' && own) o.customDepthMaterial = hairDepth;
         o.castShadow = !['face', 'eye', 'lash'].includes(kind) && (kind !== 'hair' || own) && !(kind === 'acc' && !o.isSkinnedMesh && o.parent.children.some((c) => c.geometry && c.geometry.boundingSphere && c.geometry.boundingSphere.radius > 0.08)) && !o.userData.noShadow;
         o.receiveShadow = !/^衣服_(shorts|pants|wide)/.test(o.name); // 上衣下摆的影子落在裤子上，形状不好看
       });

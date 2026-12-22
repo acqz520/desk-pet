@@ -99,12 +99,12 @@ macOS 菜单栏会出现 🐾：**单击直接显示 / 隐藏桌宠**（隐藏�
 完整流程（查授权 → 体检 → 接入 → 核对 → 录视频）写在 [.claude/skills/desk-pet-character/SKILL.md](.claude/skills/desk-pet-character/SKILL.md)，踩过的坑在同目录 `PITFALLS.md`。在这个仓库里对 Claude Code 说「换成 xxx 角色」就会照着做；手动做用这几条命令：
 
 ```bash
-npm run character -- inspect models/vrm/MyChar.vrm   # 授权、骨骼、表情齐不齐（也支持 .model3.json；给网址时只读文件头，不用先下载）
+npm run character -- inspect models/vrm/MyChar.vrm   # 授权、骨骼、表情齐不齐，并存出自带头像（也支持 .model3.json；给网址时只读开头和头像，不用先下载）
 npm run character -- check MyChar                    # 3D：真实照片核对手脚和手指 + 表情拼图，约 10 秒
 npm run character -- record MyChar                   # 录对比演示视频，约 1 分钟，要装 ffmpeg
 ```
 
-3D：`.vrm`（VRoid Studio 可以免费做、导出）放进 `models/vrm/`，重启后自动出现在状态栏「角色」菜单里。
+3D：`.vrm`（VRoid Studio 可以免费做、导出）放进 `models/vrm/`，重启后自动出现在状态栏「角色」菜单里；只想先看一眼，用 `PET_MODEL=<文件>.vrm npm start`。VRoid 做的角色会自动用和 3D 女孩一样的插画画法，头放大 1.2 倍，手避开大裙摆；别家的模型按原样显示。能商用的现成角色见 [SOURCES.md](.claude/skills/desk-pet-character/SOURCES.md)。
 
 2D：
 

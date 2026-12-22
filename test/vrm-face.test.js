@@ -43,3 +43,15 @@ test('没表情时全是 0', async () => {
   const { faceTargets } = await mod;
   for (const v of Object.values(faceTargets(P, SEED))) assert.ok(Math.abs(v) < 1e-9);
 });
+
+test('大笑张不开嘴的角色，用「啊」的口型补上；张得开的角色和闭着嘴笑不受影响', async () => {
+  const { faceParts, weakGrin } = await import('../renderer/vrm-face.mjs'), laugh = { smile: 1, joy: 1, open: 1 };
+  const morph = (mm) => ({ count: 3, getY: (i) => [0, -mm / 1000, 0][i] }); // 下嘴唇往下走多少毫米
+  assert.equal(weakGrin(morph(33), 1), 0); // 现在的女孩
+  const weak = weakGrin(morph(5), 1); assert.ok(weak > 0.5 && weak < 1, `${weak}`);
+  assert.equal(weakGrin(undefined, 1), 0, '没有这个部件就不管');
+  assert.equal(faceParts(laugh).MTH_A, 0);
+  assert.ok(faceParts(laugh, 0, 0, weak).MTH_A > 0.35);
+  assert.equal(faceParts({ smile: 1 }, 0, 0, weak).MTH_A, 0);
+  assert.deepEqual({ ...faceParts(laugh, 0, 0, weak), MTH_A: 0 }, faceParts(laugh), '别的部件不变');
+});
