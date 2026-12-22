@@ -1,8 +1,8 @@
 // 用 Electron 离屏打开一个页面，等 expr 为真后把它的值打印成一行 RESULT:<json>，再退出。character.mjs 调用。
-// electron scripts/run-page.cjs <url> <expr> [超时秒]
+// electron scripts/run-page.cjs -- <url> <expr> [超时秒]
 const { app, BrowserWindow } = require('electron');
 const os = require('node:os'), path = require('node:path'), fs = require('node:fs');
-const [url, expr, secs = '120'] = process.argv.slice(2);
+const [url, expr, secs = '120'] = process.argv.slice(2).filter((a) => a !== '--'); // Windows 上网址前要加 --，不然 Electron 看到网址后面还有参数会直接退出
 app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'desk-pet-page-'))); // 不碰桌宠自己的设置
 if (process.platform === 'darwin') app.dock.hide();
 app.whenReady().then(async () => {

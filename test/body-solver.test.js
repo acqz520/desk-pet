@@ -17,6 +17,78 @@ const make = (o) => human.pose({ ...o, face: faceRig.pose({}) });
 const input = (r) => ({ pose: { lm: r.wide.pose, world: r.world }, hands: r.hands });
 const solve = (o, mirror = true) => createBodySolver({ mirror }).solve(input(make(o)));
 
+const { handReach, createFlipGuard, createDepthFix, createPointSmoother, createRootTracker } = require('../renderer/tracking/body-solver.js');
+
+const WIDE = (faceRig.width / 0.33) / (faceRig.height / 0.5); // wide 机位横竖缩放不同，换算成对应的画面宽高比
+
+test('只看得见手（手肘在画面外）：从手反推，手腕的高低左右和真的一致', () => {
+  for (const [arm, high] of [[{ abd: 30, bend: 130, foreFwd: 20 }, true], [{ abd: 15, bend: 50, foreFwd: 50 }, false]]) {
+    const r = make({ armR: arm }), S = r.world[12], W = r.world[16], reach = { left: null, right: { rel: { x: W.x - S.x, y: W.y - S.y, z: W.z - S.z }, len: 0.35 } };
+    const out = createBodySolver({ mirror: true }).solve({ pose: null, hands: { left: null, right: r.hands.right }, reach });
+    assert.ok(out.leftUpperArm && out.leftLowerArm && out.leftHand, '镜像后驱动角色左臂');
+    assert.ok(!out.rightUpperArm, '没看见的那只手不动');
+    const L = (n) => rest[n], v = (a, b) => L(b).map((q, i) => q - L(a)[i]);
+    const e = qrot(out.leftUpperArm, v('leftUpperArm', 'leftLowerArm')), w = qrot(qmul(out.leftUpperArm, out.leftLowerArm), v('leftLowerArm', 'leftHand'));
+    assert.equal(e[1] + w[1] > 0, high && -(W.y - S.y) > 0);
+  }
+});
+
+test('没有脸也没有肩膀时，不凭一只手猜手臂', () => {
+  const r = make({});
+  assert.equal(handReach({ hand: r.handsLm.left, world: r.hands.left, side: 'left', face: null, pose: null }), null);
+});
+
+test('露出手腕但在画面外、可信度不高时，手臂不跟', () => {
+  const r = make({}), lm = r.pose.map((p) => ({ ...p, visibility: 0.9 }));
+  [13, 14].forEach((i) => { lm[i] = { ...lm[i], visibility: 0.44, y: 1.07 }; }); [15, 16].forEach((i) => { lm[i] = { ...lm[i], visibility: 0.57, y: 1.03 }; });
+  const out = createBodySolver({ mirror: true }).solve({ pose: { lm, world: r.world }, hands: {} });
+  assert.ok(!out.leftLowerArm && !out.rightLowerArm);
+});
+
+test('只露手时按识别模型的左右标签分，两只手标成同一边时另一只给对侧', () => {
+  const r = make({}), H = [r.handsLm.left, r.handsLm.right];
+  assert.deepEqual(assignHands(H, ['a', 'b'], null, 1, ['left', 'right']), { left: 'a', right: 'b' });
+  assert.deepEqual(assignHands(H, ['a', 'b'], null, 1, ['left', 'left']), { left: 'a', right: 'b' });
+});
+
+test('一两帧左右认反会被换回来，连续半秒都是反的才当成真转身', () => {
+  const r = make({}), g = createFlipGuard(), P = Array.from({ length: 33 }, (_, i) => (i === 0 ? 0 : i <= 3 ? i + 3 : i <= 6 ? i - 3 : i % 2 ? i + 1 : i - 1));
+  const good = { lm: r.wide.pose, world: r.world }, bad = { lm: P.map((i) => good.lm[i]), world: P.map((i) => good.world[i]) };
+  g.next(good, 0);
+  assert.deepEqual(g.next(bad, 33).world[11], good.world[11]);
+  assert.deepEqual(g.next(good, 66).world[11], good.world[11]);
+  let last; for (let t = 100; t < 800; t += 33) last = g.next(bad, t);
+  assert.deepEqual(last.world[11], bad.world[11]);
+});
+
+test('前后猜得太远的小臂，按画面里看到的长度收回来', () => {
+  const r = make({ armL: { abd: 90, bend: 0 } }), fix = createDepthFix(), bent = r.world.map((p) => ({ ...p })); let out;
+  for (let i = 0; i < 30; i++) out = fix.next(r.wide.pose, r.world, WIDE);
+  bent[15] = { ...bent[15], x: bent[13].x + 0.05, z: bent[13].z - 0.15 };
+  out = fix.next(r.wide.pose, bent, WIDE);
+  assert.ok(Math.abs(out[15].z - out[13].z) < 0.08, `还歪着 ${(out[15].z - out[13].z).toFixed(2)}`);
+});
+
+test('去抖：站着不动时抖动减半以上，快速挥手时落后不到 40 毫秒', () => {
+  let s = 1; const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647 - 0.5) * 0.02;
+  const f = createPointSmoother({ cutoff: 1.5, gain: 5 }), ys = [], raw = [];
+  for (let i = 0; i < 120; i++) { const x = rnd(); raw.push(x); ys.push(f.next([{ x, y: 0, z: 0 }], i * 33)[0].x); }
+  const dev = (a) => Math.sqrt(a.slice(20).reduce((q, v) => q + v * v, 0) / (a.length - 20));
+  assert.ok(dev(ys) < dev(raw) * 0.6, `${dev(ys)} / ${dev(raw)}`);
+  const w = createPointSmoother({ cutoff: 1.5, gain: 5 }); let lag = 0;
+  for (let i = 0; i < 30; i++) { const x = i * 0.033 * 2; lag = (x - w.next([{ x, y: 0, z: 0 }], i * 33)[0].x) / 2; } // 每秒 2 米
+  assert.ok(lag < 0.04, `落后 ${(lag * 1000).toFixed(0)} 毫秒`);
+});
+
+test('走动、跳起量得出来；看不见脚时不算', () => {
+  const r = make({}), k = createRootTracker(), a = WIDE, at = (dx, dy) => r.wide.pose.map((p) => ({ ...p, x: p.x + dx, y: p.y - dy }));
+  for (let i = 0; i < 30; i++) k.update(at(0, 0), r.world, a, i * 33);
+  assert.ok(k.update(at(0.05, 0), r.world, a, 1000).x > 0.05);
+  assert.equal(k.update(at(0, 0.02), r.world, a, 1033).lift, 0, '踮一下脚、识别抖动不算跳');
+  assert.ok(k.update(at(0, 0.12), r.world, a, 1066).lift > 0.1);
+  assert.equal(k.update(at(0, 0).map((p) => ({ ...p, visibility: 0.2 })), r.world, a, 1100), null);
+});
+
 const PARENT = { spine: 'hips', chest: 'spine' };
 for (const s of ['left', 'right']) {
   Object.assign(PARENT, { [s + 'UpperArm']: 'chest', [s + 'LowerArm']: s + 'UpperArm', [s + 'Hand']: s + 'LowerArm', [s + 'UpperLeg']: 'hips', [s + 'LowerLeg']: s + 'UpperLeg', [s + 'Foot']: s + 'LowerLeg', [s + 'ThumbMetacarpal']: s + 'Hand', [s + 'ThumbProximal']: s + 'ThumbMetacarpal', [s + 'ThumbDistal']: s + 'ThumbProximal' });

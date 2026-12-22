@@ -176,7 +176,7 @@ export async function createVrmAvatar({ canvas, url, width, height, pixelRatio =
     const hp = node.head.getWorldPosition(new THREE.Vector3()), k = custom ? custom.headScale() : size * headK;
     for (const f of now.fx) effects.spawn(f, { k, size: clamp(view.h / 1.35, 1, 1.5) }); // 镜头远时符号画大一点，小窗口里也看得清
     const low = Math.min(...feet.map((f) => node[f].getWorldPosition(new THREE.Vector3()).y - rest[f][1]));
-    effects.update(dt, { x: hp.x, y: hp.y + 0.08 * k, z: hp.z, k }, { x: node.hips.position.x * 0.5, z: 0.01, lift: Number.isFinite(low) ? Math.max(0, low) : 0, w: 0.52 * size * (look && look.picks.ratio === 'chibi' ? 0.85 : 1) });
+    effects.update(dt, { x: hp.x, y: hp.y + 0.08 * k, z: hp.z, k }, { x: node.hips.position.x * 0.5 + (tracking ? move.x * size * 0.5 : 0), z: 0.01, lift: Number.isFinite(low) ? Math.max(0, low) : 0, w: 0.52 * size * (look && look.picks.ratio === 'chibi' ? 0.85 : 1) });
   }
 
   /** 平时：站姿 + 小动作，头和胸口跟着鼠标转一点；只识别到脸时头由面捕决定 */
@@ -191,10 +191,14 @@ export async function createVrmAvatar({ canvas, url, width, height, pixelRatio =
     const py = rest.head[1] + 0.2 * size; vrm.scene.rotation.z = swing.a + (vrm.scene.userData.tilt || 0); vrm.scene.position.set(py * Math.sin(swing.a), py * (1 - Math.cos(swing.a)), 0);
   }
 
+  const seenAt = {}, held = {}; // 每根骨骼上次看见是什么时候、什么角度
+  const move = { x: 0, lift: 0 }; // 左右走动、跳起
   function trackedPose(dt, p, bones) {
     const target = idlePose(); swing.a = swing.v = 0; vrm.scene.rotation.z = 0; vrm.scene.position.set(0, 0, 0);
     // 看得见的部位用识别结果，看不见的留在待机姿势
-    for (const [k, q] of Object.entries(bones)) if (k !== 'headFallback') target[k] = new THREE.Quaternion(...q);
+    for (const [k, q] of Object.entries(bones)) if (k !== 'headFallback') { target[k] = held[k] = new THREE.Quaternion(...q); seenAt[k] = time; }
+    // 刚被挡住、转身时漏了几帧：先停在原处，别马上甩回待机
+    for (const k of Object.keys(held)) if (!bones[k]) { if (time - seenAt[k] < 0.4) target[k] = held[k]; else delete held[k]; }
     // 头：有脸用面捕角度（+X 转向屏幕右、+Y 抬头、+Z 在画面里顺时针），没脸用耳朵和鼻子估计；都没有就看鼠标
     let head;
     if (p) head = euler(-rad(p.ParamAngleY), rad(p.ParamAngleX), -rad(p.ParamAngleZ));
@@ -206,8 +210,8 @@ export async function createVrmAvatar({ canvas, url, width, height, pixelRatio =
     for (const [name, n] of Object.entries(node)) {
       const t = target[name] || IDENT;
       const c = current[name] || (current[name] = t.clone());
-      // 差得少时慢慢跟（压抖动），差得多时快速跟（不拖泥带水）
-      const k = 7 + 16 * Math.min(1, c.angleTo(t) / 0.6);
+      // 识别结果已经去过抖，这里跟紧，跳舞才不拖；看不见了、回待机时慢慢放下
+      const k = held[name] ? 16 + 24 * Math.min(1, c.angleTo(t) / 0.5) : name === 'neck' || name === 'head' ? 14 + 16 * Math.min(1, c.angleTo(t) / 0.5) : 5;
       c.slerp(t, 1 - Math.exp(-dt * k));
       n.quaternion.copy(c);
     }
@@ -216,7 +220,11 @@ export async function createVrmAvatar({ canvas, url, width, height, pixelRatio =
     vrm.scene.updateMatrixWorld(true);
     const v = new THREE.Vector3();
     const drop = Math.min(...feet.map((f) => node[f].getWorldPosition(v).y - rest[f][1]));
-    if (Number.isFinite(drop)) node.hips.position.y = hipsRestY - drop;
+    const root = tracking.root, near = 1 - Math.exp(-dt * 22);
+    move.x += (clamp(root ? (mirror ? -root.x : root.x) : 0, -0.32, 0.32) - move.x) * (root ? near : 1 - Math.exp(-dt * 3));
+    move.lift += ((root ? root.lift : 0) - move.lift) * near;
+    if (Number.isFinite(drop)) node.hips.position.y = hipsRestY - drop + move.lift * size;
+    node.hips.position.x += move.x * size;
   }
 
   // ---- 镜头 ----
@@ -259,8 +267,10 @@ export async function createVrmAvatar({ canvas, url, width, height, pixelRatio =
     settle(secs) { for (let i = 0; i < secs * 30; i++) { vrm.update(1 / 30); if (custom) custom.drape(1 / 30); } },
     render() { renderer.render(scene, camera); },
     /** frame：{ params, pose:{lm,world}, hands:{left,right}, calibrating }，null = 交还给待机动作 */
-    setTracking(frame) { tracking = frame ? { params: frame.params, bones: solver.solve(frame) } : null; return tracking; },
+    setTracking(frame) { tracking = frame ? { params: frame.params, bones: solver.solve(frame), root: frame.root } : null; return tracking; },
     recalibrate() { solver.recalibrate(); },
+    /** 正在被面捕驱动 */
+    get tracked() { return !!tracking; },
     /** 眼神跟随：-1..1，x 正 = 屏幕右，y 正 = 屏幕下 */
     setFocus(x, y) { focus = { x: clamp(x, -1, 1), y: clamp(y, -1, 1) }; },
     /** 做一个动作，名字见 motion.mjs 的 ACTS */

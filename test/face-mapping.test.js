@@ -246,3 +246,21 @@ test('有 3D 世界坐标时，转身角度用世界坐标算（比图像深度�
   world[11] = { x: 0.18, y: -0.4, z: 0 }; world[12] = { x: -0.18, y: -0.4, z: 0 }; // 世界坐标说正对镜头
   near(bodyFeatures(lm, 1, world).bodyYaw, 0, 1e-6, 'bodyYaw 用世界坐标');
 });
+
+test('眼睛：闭眼时只降到六成的人（戴眼镜、光线暗），眨过一次后也能闭实', () => {
+  const { createEyeRange } = require('../renderer/tracking/face-mapping.js');
+  const e = createEyeRange(); let t = 0, r; const run = (v, n) => { for (let i = 0; i < n; i++) r = e.update(v, 0.3, (t += 33), 0.033, true); };
+  run(0.3, 30); run(0.17, 3); run(0.3, 20);
+  assert.ok(r.shut > 0.48, `门槛 ${r.shut}`);
+  run(0.19, 60); run(0.3, 5); // 慢慢眯着看两秒，不算眨眼
+  assert.ok(r.shut < 0.62);
+});
+
+test('整脸矩阵换算成角度：不转为 0，朝图像右侧为正，抬头为正', () => {
+  const { matrixAngles } = require('../renderer/tracking/face-mapping.js');
+  assert.deepEqual(matrixAngles([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]), { yaw: 0, pitch: 0 });
+  const s = Math.sin(0.3), c = Math.cos(0.3);
+  assert.ok(Math.abs(matrixAngles([c, 0, -s, 0, 0, 1, 0, 0, s, 0, c, 0, 0, 0, 0, 1]).yaw - 17.19) < 0.1);
+  assert.ok(matrixAngles([1, 0, 0, 0, 0, c, -s, 0, 0, s, c, 0, 0, 0, 0, 1]).pitch > 17);
+  assert.equal(matrixAngles(null), null);
+});

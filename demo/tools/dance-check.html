@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="UTF-8"><title>跳舞跟不跟得上</title>
+<script type="importmap">{"imports":{"three":"../../node_modules/three/build/three.module.min.js","three/addons/":"../../node_modules/three/examples/jsm/","@pixiv/three-vrm":"../../node_modules/@pixiv/three-vrm/lib/three-vrm.module.min.js"}}</script></head>
+<body><canvas id="a"></canvas><canvas id="b"></canvas>
+<script type="module">
+// 一个角色（领舞）按已知动作跳舞，画面当摄像头喂给识别，另一个角色（跟舞）走桌宠同一条链路照着跳。
+// 量：跟舞慢多少毫秒、扣掉这段延迟后每段骨头偏多少度、跳起和走动跟到几成。?old=1 用 demo/out/old/ 的旧代码；?speed=1.5 跳快些。
+const Q = new URLSearchParams(location.search), old = Q.get('old'), speed = +(Q.get('speed') || 1), R = old ? '../out/old/renderer/' : '../../renderer/';
+const script = (s) => new Promise((ok) => { const e = document.createElement('script'); e.src = s; e.onload = ok; document.head.append(e); });
+for (const s of ['../face-rig.js', '../body-rig.js', '../../renderer/tracking/face-mapping.js', '../../renderer/tracking/body-solver.js']) await script(s);
+const W = 1280, H = 720, BW = 480, url = `../../models/vrm/${Q.get('model') || 'Pixiv'}.vrm`, newSolver = self.BodySolver, $ = (i) => document.getElementById(i);
+const lead = await (await import('../../renderer/vrm-avatar.mjs')).createVrmAvatar({ canvas: $('a'), url, width: W, height: H, pixelRatio: 1, mirror: false });
+if (old) for (const s of ['face-mapping.js', 'body-solver.js']) await script(`${R}tracking/${s}`);
+const follow = await (await import(`${R}vrm-avatar.mjs`)).createVrmAvatar({ canvas: $('b'), url, width: BW, height: H, pixelRatio: 1, mirror: false });
+const { startFaceTracking } = await import(`${R}tracking/face-tracker.mjs`);
+lead.setView({ x: 0, y: 0.95 * lead.size, h: 2.3 * lead.size }); follow.setView({ x: 0, y: 0.95 * lead.size, h: 2.3 * lead.size });
+const bf = await (await fetch('../base-face.json')).json(), human = BodyRig.createBodyRig(FaceRig.createRig(bf.landmarks, bf.width, bf.height));
+const src = document.createElement('canvas'); src.width = W; src.height = H; const g = src.getContext('2d');
+const S = Math.sin, up = (x) => Math.max(0, x), PI = Math.PI;
+// 每段 5 秒，一拍 0.5 秒
+const MOVES = {
+  波浪手: (b) => ({ armL: { abd: 90 + 45 * S(b * PI / 2), bend: 40 * S(b * PI / 2 - 0.9) }, armR: { abd: 90 - 45 * S(b * PI / 2), bend: -40 * S(b * PI / 2 - 0.9) }, bodyRoll: 6 * S(b * PI / 2) }),
+  举手下蹲: (b) => { const q = (1 - Math.cos(b * PI / 2)) / 2; return { armL: { abd: 20 + 145 * q, bend: 8 }, armR: { abd: 20 + 145 * q, bend: 8 }, legL: { abd: 14, fwd: 50 * q, knee: 95 * q }, legR: { abd: 14, fwd: 50 * q, knee: 95 * q } }; },
+  高抬腿: (b) => { const l = up(S(b * PI / 2)), r = up(-S(b * PI / 2)); return { legL: { abd: 5, fwd: 75 * l, knee: 90 * l }, legR: { abd: 5, fwd: 75 * r, knee: 90 * r }, armL: { abd: 35, bend: 70 + 50 * r }, armR: { abd: 35, bend: 70 + 50 * l } }; },
+  转身甩手: (b) => ({ bodyYaw: 55 * S(b * PI / 3), armL: { abd: 60 + 30 * S(b * PI / 3), bend: 20 }, armR: { abd: 60 - 30 * S(b * PI / 3), bend: 20 }, legL: { abd: 10 }, legR: { abd: 10 } }),
+  左右踏步: (b) => { const x = S(b * PI / 4), l = up(S(b * PI)), r = up(-S(b * PI)); return { x: 0.3 * x, legL: { abd: 8 + 12 * l, knee: 25 * l, fwd: 12 * l }, legR: { abd: 8 + 12 * r, knee: 25 * r, fwd: 12 * r }, armL: { abd: 50 + 40 * x, bend: 60 }, armR: { abd: 50 - 40 * x, bend: 60 } }; },
+  开合跳: (b) => { const q = (1 - Math.cos(b * PI)) / 2, p = (b % 1); return { lift: 0.22 * 4 * p * (1 - p), legL: { abd: 3 + 20 * q }, legR: { abd: 3 + 20 * q }, armL: { abd: 15 + 150 * q, bend: 8 }, armR: { abd: 15 + 150 * q, bend: 8 } }; },
+};
+const names = Object.keys(MOVES), SEG = 5, bones = ['UpperArm:LowerArm', 'LowerArm:Hand', 'UpperLeg:LowerLeg', 'LowerLeg:Foot'];
+const dirs = (av) => { const o = []; for (const bn of bones) for (const s of ['left', 'right']) { const [p, q] = bn.split(':').map((n) => av.bonePosition(s + n)), d = q.map((v, i) => v - p[i]), l = Math.hypot(...d); o.push(d.map((v) => v / l)); } const c = av.bonePosition('leftUpperArm'), e = av.bonePosition('rightUpperArm'), f = c.map((v, i) => v - e[i]), l = Math.hypot(...f); o.push(f.map((v) => v / l)); return o; };
+const rows = Object.fromEntries(names.map((n) => [n, []])), shots = Object.fromEntries(names.map((n) => [n, []]));
+let last = performance.now(), start = Infinity, frames = 0, got = 0;
+const tick = (now) => {
+  const dt = Math.min(0.1, (now - last) / 1000); last = now;
+  const t = (now - start) / 1000, k = Math.floor(t / SEG), name = names[k], m = t < 0 || !name ? {} : MOVES[name](((t % SEG) * speed) / 0.5);
+  const r = human.pose(m);
+  lead.setTracking({ params: null, pose: { lm: r.wide.pose, world: r.world }, hands: {}, root: { x: m.x || 0, lift: m.lift || 0 } }); lead.update(dt); lead.render();
+  g.fillStyle = '#8d8478'; g.fillRect(0, 0, W, H); g.fillStyle = '#6e5b48'; g.fillRect(0, H * 0.8, W, H * 0.2); g.drawImage(lead.renderer.domElement, 0, 0);
+  follow.update(dt); follow.render();
+  if (name) {
+    const seg = t % SEG, hip = (a) => a.bonePosition('hips'), foot = (a) => Math.min(a.bonePosition('leftFoot')[1], a.bonePosition('rightFoot')[1]);
+    if (seg > 0.8) rows[name].push({ t: now, a: dirs(lead), b: dirs(follow), ax: hip(lead)[0], bx: hip(follow)[0], ay: foot(lead), by: foot(follow) });
+    const n = shots[name].length; if (n < 4 && seg > 1.5 + n * 0.62) { const c = document.createElement('canvas'); c.width = 400; c.height = 270; const x = c.getContext('2d'); x.drawImage(src, 280, 0, 720, H, 0, 0, 270, 270); x.fillStyle = '#eef'; x.fillRect(200, 0, 200, 270); x.drawImage(follow.renderer.domElement, 205, 0, 180, 270); shots[name].push(c); }
+  }
+};
+let run = true; (async () => { while (run) { await new Promise(requestAnimationFrame); tick(performance.now()); } })();
+const tr = await startFaceTracking({ source: src, fullBody: true, calibrationFrames: 10, onFrame: (f) => { frames++; if (f && f.pose) got++; follow.setTracking(f); } });
+const until = performance.now() + 40000; while (tr.stats.frames < 40 && performance.now() < until) await new Promise((r) => setTimeout(r, 100));
+frames = got = 0; start = performance.now() + 500; await new Promise((r) => setTimeout(r, 500 + names.length * SEG * 1000)); run = false; tr.stop();
+
+const D = 180 / PI, ang = (p, q) => Math.acos(Math.max(-1, Math.min(1, p[0] * q[0] + p[1] * q[1] + p[2] * q[2]))) * D, avg = (a) => a.reduce((x, y) => x + y, 0) / a.length, r1 = (v) => +v.toFixed(1), span = (a) => Math.max(...a) - Math.min(...a);
+const at = (rs, t) => { let i = rs.findIndex((x) => x.t >= t); if (i < 1) return null; const p = rs[i - 1], q = rs[i], k = (t - p.t) / (q.t - p.t); return p.a.map((v, j) => v.map((c, n) => c + (q.a[j][n] - c) * k)); };
+const report = { 识别到身体: `${got}/${frames}`, fps: tr.stats.fps, 毫秒: [tr.stats.inferMs, tr.stats.poseMs, tr.stats.handMs].map(Math.round) };
+for (const n of names) {
+  const rs = rows[n], err = (lag) => { const o = Array.from({ length: 9 }, () => []); for (const x of rs) { const a = at(rs, x.t - lag); if (a) a.forEach((v, j) => o[j].push(ang(v.map((c) => c / Math.hypot(...v)), x.b[j]))); } return o.map(avg); };
+  let best = null; for (let lag = 0; lag <= 500; lag += 15) { const e = err(lag), m = avg(e); if (!best || m < best.m) best = { lag, m, e }; }
+  report[n] = { 延迟: best.lag, 平均偏: r1(best.m), 上臂: r1(avg(best.e.slice(0, 2))), 前臂: r1(avg(best.e.slice(2, 4))), 大腿: r1(avg(best.e.slice(4, 6))), 小腿: r1(avg(best.e.slice(6, 8))), 肩线: r1(best.e[8]), 不扣延迟: r1(avg(err(0))), 帧数: rs.length };
+  if (n === '左右踏步') report[n].走动 = `${span(rs.map((x) => x.bx)).toFixed(2)}/${span(rs.map((x) => x.ax)).toFixed(2)}米`;
+  if (n === '开合跳') report[n].跳起 = `${span(rs.map((x) => x.by)).toFixed(2)}/${span(rs.map((x) => x.ay)).toFixed(2)}米`;
+}
+const sheet = document.createElement('canvas'); sheet.width = 1600; sheet.height = 270 * names.length; const sg = sheet.getContext('2d'); sg.font = '700 20px sans-serif'; sg.fillStyle = '#c00';
+names.forEach((n, i) => { shots[n].forEach((c, j) => sg.drawImage(c, j * 400, i * 270)); sg.fillText(n, 8, i * 270 + 24); });
+await fetch(`/__save?path=demo/out/dance-${old ? 'old' : 'new'}.jpg`, { method: 'POST', body: await new Promise((f) => sheet.toBlob(f, 'image/jpeg', 0.85)) });
+window.report = report;
+</script></body></html>

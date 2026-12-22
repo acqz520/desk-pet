@@ -178,11 +178,13 @@
     const angleX = clamp(dir * relYaw * 1.2, -30, 30);
     const angleZ = clamp(dir * relRoll, -30, 30);
     // pitch 比值随低头变大；示例人像上抬头、低头 16° 时变化约 ±0.3，系数把它对到约 ±20°。
-    const angleY = clamp(-(f.pitch - base.pitch) * 65, -30, 30);
+    // 有整脸矩阵时直接用它的俯仰角：几百个点一起定的，镜片反光、鼻尖抖一下影响很小。
+    const angleY = f.pitchDeg != null && base.pitchDeg != null ? clamp(f.pitchDeg - base.pitchDeg, -30, 30) : clamp(-(f.pitch - base.pitch) * 65, -30, 30);
 
-    const eyeOpen = (ear, ear0) => clamp((ear - ear0 * 0.45) / (ear0 * 0.4), 0, 1);
-    let openA = eyeOpen(f.earA, base.earA);
-    let openB = eyeOpen(f.earB, base.earB);
+    // 闭到自然睁眼的几成算全闭，各人各光线差很多（实测 0.3–0.6），由 createEyeRange 边用边学；没学到时用 0.45
+    const eyeOpen = (ear, ear0, shut = SHUT) => clamp((ear / ear0 - shut) / (0.85 - shut), 0, 1);
+    let openA = eyeOpen(f.earA, base.earA, base.shutA);
+    let openB = eyeOpen(f.earB, base.earB, base.shutB);
     // 两眼差不多时取平均，避免单眼抖动看起来像在眨一只眼。
     if (Math.abs(openA - openB) < 0.25) openA = openB = (openA + openB) / 2;
 
@@ -237,6 +239,41 @@
     };
   }
 
+  // 眼睛开合的范围：从真实的眨眼里学「闭上时量出来是多少」，睁眼的零点也慢慢跟着光线、坐姿走。
+  // 写死门槛的话，戴眼镜或光线暗时眼睛明明闭上了，量出来仍有六成，会被当成半睁。
+  const SHUT = 0.45;
+  function createEyeRange() {
+    let open = null, shut = SHUT, ref = null, low = 1, since = null, fell = 0, lastOpen = null;
+    return {
+      get shut() { return shut; },
+      reset() { open = ref = since = lastOpen = null; shut = SHUT; },
+      /** ear：这一帧的开合比；ear0：校准时的睁眼值；calm：没在笑、没低头，可以拿来修正睁眼的零点 */
+      update(ear, ear0, tMs, dt, calm) {
+        if (ref !== ear0) { ref = open = ear0; }
+        const r = ear / open;
+        if (r > 0.85) lastOpen = tMs;
+        // 一次眨眼：从睁开很快掉下去、又在 0.6 秒内回来。慢慢眯眼、低头看不算
+        if (since === null) { if (r < 0.76) { since = tMs; fell = lastOpen === null ? Infinity : tMs - lastOpen; low = r; } } else {
+          low = Math.min(low, r);
+          if (r > 0.8) {
+            const took = tMs - since; since = null;
+            if (took < 600 && fell < 200) { const got = clamp(low + 0.04, 0.3, 0.6); shut += (got - shut) * (got < shut ? 0.7 : 0.4); }
+          }
+        }
+        if (calm && since === null) { if (r > 1.04) open += (ear - open) * Math.min(1, dt * 0.5); else if (r > 0.82) open += (ear - open) * Math.min(1, dt * 0.12); }
+        open = clamp(open, ear0 * 0.75, ear0 * 1.35);
+        return { open, shut };
+      },
+    };
+  }
+
+  /** 整脸变换矩阵（MediaPipe facialTransformationMatrixes，按列存，x 右 y 上 z 朝镜头）→ 角度。yaw 正 = 脸朝图像右侧，pitch 正 = 抬头 */
+  function matrixAngles(m) {
+    if (!m || m.length < 11) return null;
+    const l = Math.hypot(m[8], m[9], m[10]) || 1;
+    return { yaw: Math.atan2(m[8], m[10]) * DEG, pitch: Math.asin(clamp(m[9] / l, -1, 1)) * DEG };
+  }
+
   // One Euro Filter：静止时强平滑去抖，快速运动时少平滑减少延迟。
   class OneEuro {
     constructor({ minCutoff = 1.5, beta = 0.05, dCutoff = 1 } = {}) {
@@ -258,22 +295,26 @@
 
   // 每个参数的平滑强度：角度变化大要跟手；眼睛嘴巴要快，否则眨眼会被抹平。
   const FILTER_OPTS = {
-    ParamAngleX: { minCutoff: 1.2, beta: 0.02 }, ParamAngleY: { minCutoff: 1.2, beta: 0.02 }, ParamAngleZ: { minCutoff: 1.2, beta: 0.02 },
+    ParamAngleX: { minCutoff: 0.9, beta: 0.05 }, ParamAngleY: { minCutoff: 0.8, beta: 0.05 }, ParamAngleZ: { minCutoff: 1.2, beta: 0.05 },
     // 身体动得慢，平滑多一点
     ParamBodyAngleX: { minCutoff: 0.6, beta: 0.02 }, ParamBodyAngleZ: { minCutoff: 0.6, beta: 0.02 },
     ParamArmLA: { minCutoff: 1.5, beta: 0.05 }, ParamArmRA: { minCutoff: 1.5, beta: 0.05 },
     _armSL_abd: { minCutoff: 1.5, beta: 0.05 }, _armSR_abd: { minCutoff: 1.5, beta: 0.05 },
     _armSL_fore: { minCutoff: 2, beta: 0.1 }, _armSR_fore: { minCutoff: 2, beta: 0.1 }, // 挥手要跟得上
-    ParamEyeLOpen: { minCutoff: 4, beta: 0.5 }, ParamEyeROpen: { minCutoff: 4, beta: 0.5 },
+    // 眨一下只有三四帧，平滑稍多就闭不实
+    ParamEyeLOpen: { minCutoff: 5, beta: 2 }, ParamEyeROpen: { minCutoff: 5, beta: 2 },
+    ParamEyeBallX: { minCutoff: 0.8, beta: 0.5 }, ParamEyeBallY: { minCutoff: 0.8, beta: 0.5 }, // 镜片反光会让虹膜乱飘
     ParamMouthOpenY: { minCutoff: 3, beta: 0.5 },
   };
 
   // 校准窗口内允许的晃动幅度（最大值减最小值）。
   const STILL_RANGE = { yaw: 2.5, roll: 2.5, pitch: 0.06 };
-  function isStill(frames) {
+  // 暗光噪点本身就能让角度抖出这个范围，那样校准永远完不成：掐掉两头各一成再比，等得越久放得越宽（每 2 秒放宽一倍，最多 4 倍）。
+  function isStill(frames, waited = 0) {
+    const loose = Math.min(4, 1 + waited / 60);
     return Object.entries(STILL_RANGE).every(([k, limit]) => {
-      const vs = frames.map((f) => f[k]);
-      return Math.max(...vs) - Math.min(...vs) <= limit;
+      const vs = frames.map((f) => f[k]).sort((a, b) => a - b), cut = Math.floor(vs.length * 0.1);
+      return vs[vs.length - 1 - cut] - vs[cut] <= limit * loose;
     });
   }
 
@@ -287,11 +328,16 @@
     let calibrating = calibrationFrames > 0;
     let filters = {};
     let bodyFilters = {};
+    let gaze = null, lastT = null, waited = 0;
+    const eyes = { A: createEyeRange(), B: createEyeRange() };
 
     function finishCalibration() {
       const keys = Object.keys(DEFAULT_BASELINE);
-      baseline = Object.fromEntries(keys.map((k) => [k, calib.reduce((s, f) => s + f[k], 0) / calib.length]));
-      calibrating = false;
+      // 取中位数：校准时眨了一下眼，平均值会被拉低，之后眼睛就一直像瞪着
+      const median = (k) => { const v = calib.map((f) => f[k]).sort((a, b) => a - b), n = v.length >> 1; return v.length % 2 ? v[n] : (v[n - 1] + v[n]) / 2; };
+      baseline = Object.fromEntries(keys.map((k) => [k, median(k)]));
+      if (calib.every((f) => f.pitchDeg != null)) baseline.pitchDeg = median('pitchDeg');
+      calibrating = false; waited = 0;
       calib = [];
     }
 
@@ -300,14 +346,16 @@
       set mirror(v) { mirror = !!v; },
       get baseline() { return { ...baseline }; },
       get calibrating() { return calibrating; },
-      recalibrate() { calibrating = calibrationFrames > 0; calib = []; filters = {}; bodyFilters = {}; },
+      recalibrate() { calibrating = calibrationFrames > 0; calib = []; filters = {}; bodyFilters = {}; gaze = null; waited = 0; eyes.A.reset(); eyes.B.reset(); },
       /**
        * 返回 { params, features, body }；没检测到脸时传 null，返回 null。
        * poseLandmarks 可选（MediaPipe Pose 33 点）；poseAspect 默认同 aspect。
        */
-      update(landmarks, tMs, aspect = 1, poseLandmarks = null, poseAspect = aspect, poseWorld = null) {
+      update(landmarks, tMs, aspect = 1, poseLandmarks = null, poseAspect = aspect, poseWorld = null, matrix = null) {
         if (!landmarks) return null;
         const f = features(landmarks, aspect);
+        const turn = matrixAngles(matrix);
+        if (turn) { f.yaw = turn.yaw; f.pitchDeg = turn.pitch; }
         const body = bodyFeatures(poseLandmarks, poseAspect, poseWorld);
         if (body) {
           // 身体原始角度先平滑再进死区：转身角识别噪声大（世界坐标下仍有 ±2°），不先压一下会频繁穿过死区边缘。
@@ -321,9 +369,18 @@
           calib.push({ ...f, bodyYaw: body ? body.bodyYaw : baseline.bodyYaw, bodyRoll: body ? body.bodyRoll : baseline.bodyRoll,
             armL: body && body.armL != null ? body.armL : baseline.armL, armR: body && body.armR != null ? body.armR : baseline.armR });
           if (calib.length > calibrationFrames) calib.shift();
-          if (calib.length === calibrationFrames && isStill(calib)) finishCalibration();
+          waited += 1;
+          if (calib.length === calibrationFrames && isStill(calib, waited - calibrationFrames)) finishCalibration();
         }
-        const raw = toParams(f, baseline, mirror, body);
+        const dt = lastT === null ? 0 : clamp((tMs - lastT) / 1000, 0, 0.2); lastT = tMs;
+        const live = { ...baseline };
+        if (f.pitchDeg != null && live.pitchDeg == null) live.pitchDeg = calibrating && calib.length ? calib[calib.length - 1].pitchDeg : 0;
+        const calm = !calibrating && f.smile - baseline.smile < 0.06 && Math.abs(f.pitch - baseline.pitch) < 0.12;
+        for (const k of ['A', 'B']) { const e = eyes[k].update(f['ear' + k], baseline['ear' + k], tMs, dt, calm); live['ear' + k] = e.open; live['shut' + k] = e.shut; }
+        // 眼睛快闭上时看不见虹膜，位置是猜的：沿用闭眼前的视线，不然每眨一下眼珠就跳一下
+        const seen = Math.min(f.earA / live.earA, f.earB / live.earB);
+        if (seen > 0.72 || !gaze) gaze = { x: f.gazeX, y: f.gazeY }; else { f.gazeX = gaze.x; f.gazeY = gaze.y; }
+        const raw = toParams(f, live, mirror, body);
         const params = {};
         for (const [k, v] of Object.entries(raw)) {
           if (!filters[k]) filters[k] = new OneEuro(FILTER_OPTS[k]);
@@ -334,5 +391,5 @@
     };
   }
 
-  return { IDX, POSE, DEFAULT_BASELINE, features, bodyFeatures, toParams, OneEuro, createFaceMapper };
+  return { IDX, POSE, DEFAULT_BASELINE, createEyeRange, matrixAngles, features, bodyFeatures, toParams, OneEuro, createFaceMapper };
 });

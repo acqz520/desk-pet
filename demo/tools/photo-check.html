@@ -36,7 +36,7 @@ for (const [name, view] of [['pose', { y: 0.8 * avatar.size, h: 1.9 * avatar.siz
   for (let i = 0; i < 100 && n < 16; i++) await new Promise((r) => setTimeout(r, 100));
   report[name] = { frames: n, face: !!t.stats.lastParams, hands: frame && [!!frame.hands.left, !!frame.hands.right], ms: [t.stats.inferMs, t.stats.poseMs, t.stats.handMs].map(Math.round) };
   t.stop();
-  const r = avatar.setTracking(frame); report[name].bones = r ? Object.keys(r.bones).length : 0;
+  const r = avatar.setTracking(frame); report[name].bones = r ? Object.keys(r.bones).length : 0; report[name].names = r ? Object.keys(r.bones) : [];
   avatar.setView({ x: 0, ...view }); settle(); cell(img);
 }
 

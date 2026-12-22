@@ -102,6 +102,19 @@
     // 角色的 side 侧对应被拍者哪一侧
     const personSide = (side) => (mirror ? (side === 'left' ? 'right' : 'left') : side);
     const P = (p) => [mirror ? -p.x : p.x, -p.y, -p.z];
+    const byHand = { left: false, right: false }; // 这条胳膊现在是不是靠手反推的（切换时错开一点，不来回跳）
+
+    /** 只看得见手：肩是起点、手腕是终点，两段骨头长度已知，手肘只剩绕着「肩—腕」这根轴转的自由，按人的习惯定 */
+    function reachArm(side, { rel, len: L }, hand, hint) {
+      const w = P(rel), d = clamp(len(w), 0.3 * L, 0.985 * L), n = norm(w), L1 = 0.53 * L, L2 = 0.47 * L, out = side === 'left' ? 1 : -1;
+      // 手肘自然往下、往外、略往后；前臂大致顺着手的方向，所以手肘在手指的反方向
+      let pole = [out * 0.45, -1, -0.35];
+      if (hand) { const h = norm(sub(P(hand[9]), P(hand[0]))); pole = pole.map((v, i) => v - 0.7 * h[i]); }
+      if (hint) pole = pole.map((v, i) => v + hint[i]);
+      const flat = sub(pole, n.map((v) => v * dot(pole, n))), side1 = len(flat) > 1e-3 ? norm(flat) : norm(cross(n, [0, 0, 1]));
+      const a = (L1 * L1 - L2 * L2 + d * d) / (2 * d), r = Math.sqrt(Math.max(0, L1 * L1 - a * a));
+      return { E: n.map((v, i) => v * a + side1[i] * r), W: n.map((v) => v * d) };
+    }
 
     function solveHand(out, side, hand, armW, lowerLocal) {
       const H = hand.map(P);
@@ -146,12 +159,22 @@
     /**
      * pose：{ lm: 33 点（归一化，看 visibility 和是否出画面）, world: 33 点（米） }，没识别到传 null
      * hands：{ left, right } 被拍者左、右手的 21 点世界坐标，缺的传 null
+     * reach：{ left, right } 只看得见手时，手腕相对肩膀的位置（见 handReach），缺的传 null
      * calibrating：校准中，把当前躯干朝向记成零点
      * 返回 { 骨骼名: 局部四元数 [x,y,z,w] }，只包含这一帧看得见的部位，其余由调用方回到待机姿势。
      */
-    function solve({ pose, hands = {}, calibrating = false }) {
+    function solve({ pose, hands = {}, reach = {}, calibrating = false }) {
       const out = {};
-      if (!pose || !pose.world || !pose.lm) return out;
+      const arm = (side, chestW, E, Wr) => {
+        out[side + 'UpperArm'] = swing(R(side + 'UpperArm', side + 'LowerArm'), qrot(qinv(chestW), E));
+        const uaW = qmul(chestW, out[side + 'UpperArm']);
+        out[side + 'LowerArm'] = limit(swing(R(side + 'LowerArm', side + 'Hand'), qrot(qinv(uaW), sub(Wr, E))), 150);
+        const hand = hands[personSide(side)];
+        if (hand) solveHand(out, side, hand, uaW, out[side + 'LowerArm']);
+      };
+      const armByHand = (side, chestW, hint) => { const r = reachArm(side, reach[personSide(side)], hands[personSide(side)], hint); arm(side, chestW, r.E, r.W); };
+      const handsOnly = () => { for (const side of ['left', 'right']) { byHand[side] = !!reach[personSide(side)]; if (byHand[side]) armByHand(side, ID); } return out; };
+      if (!pose || !pose.world || !pose.lm) return handsOnly();
       const W = pose.world.map(P);
       const seen = (i) => (pose.lm[i].visibility ?? 1) >= VISIBLE;
       const inFrame = (i) => pose.lm[i].y < 1.03 && pose.lm[i].y > -0.03 && pose.lm[i].x > -0.03 && pose.lm[i].x < 1.03;
@@ -159,7 +182,7 @@
       const idx = (side, n) => n + (personSide(side) === 'left' ? 0 : 1);
       const at = (side, n) => W[idx(side, n)];
       const ok = (side, ...ns) => ns.every((n) => seen(idx(side, n)) && inFrame(idx(side, n)));
-      if (!ok('left', 11) || !ok('right', 11)) return out;
+      if (!ok('left', 11) || !ok('right', 11)) return handsOnly();
 
       // ---- 躯干 ----
       const shX = sub(at('left', 11), at('right', 11));
@@ -192,16 +215,17 @@
 
       // ---- 手臂、手 ----
       for (const side of ['left', 'right']) {
-        if (!ok(side, 13)) continue;
-        const S = at(side, 11), E = at(side, 13), Wr = at(side, 15);
-        const ua = swing(R(side + 'UpperArm', side + 'LowerArm'), qrot(qinv(chestW), sub(E, S)));
-        out[side + 'UpperArm'] = ua;
-        if (!ok(side, 15)) continue;
-        const uaW = qmul(chestW, ua);
-        const la = limit(swing(R(side + 'LowerArm', side + 'Hand'), qrot(qinv(uaW), sub(Wr, E))), 150);
-        out[side + 'LowerArm'] = la;
-        const hand = hands[personSide(side)];
-        if (hand) solveHand(out, side, hand, uaW, la);
+        const S = at(side, 11), E = sub(at(side, 13), S), Wr = sub(at(side, 15), S), e = pose.lm[idx(side, 13)];
+        // 半身坐着、手肘贴着画面下沿时，模型猜的手肘不可靠，有手就以手为准；全身都看得见时手很小，还是信手肘
+        const ev = e.visibility ?? 1, close = !ok(side, 23), back = byHand[side];
+        const seesArm = ok(side, 13, 15) && (close ? ev > (back ? 0.87 : 0.8) && e.y < (back ? 0.86 : 0.9) : !back || ev > 0.65);
+        byHand[side] = !seesArm && !!reach[personSide(side)];
+        // 看不见手肘但看得见手：从手反推。人体模型猜的手肘有几分可信就参考几分
+        if (byHand[side]) { const v = e.visibility ?? 1; armByHand(side, chestW, v > 0.15 ? norm(E).map((x) => x * v * 1.5) : null); continue; }
+        // 只露出小臂、没认出手指：手肘用模型猜的。手腕要真在画面里才算，画面外的手腕模型也会猜一个、可信度能到 0.57
+        const w = pose.lm[idx(side, 15)], wristOnly = (w.visibility ?? 1) >= 0.7 && w.y < 0.97 && w.x > 0.02 && w.x < 0.98;
+        if (ok(side, 13, 15) || wristOnly) { arm(side, chestW, E, Wr); continue; }
+        if (ok(side, 13)) out[side + 'UpperArm'] = swing(R(side + 'UpperArm', side + 'LowerArm'), qrot(qinv(chestW), E));
       }
 
       // ---- 腿、脚 ----
@@ -215,20 +239,170 @@
       }
       return out;
     }
-    return { solve, get baseline() { return base; }, recalibrate() { for (const k of ['chest', 'hips']) { samples[k].length = 0; base[k] = ZERO; } } };
+    return { solve, get baseline() { return base; }, recalibrate() { byHand.left = byHand.right = false; for (const k of ['chest', 'hips']) { samples[k].length = 0; base[k] = ZERO; } } };
   }
 
-  /** 把识别到的手按离人体两个手腕的远近分给左右手（识别模型自带的左右标签在镜像、背对时会错）。 */
-  function assignHands(handLms, handWorlds, poseLm, aspect = 1) {
+  // 视角：画面高度 1 对应的焦距。笔记本摄像头竖直视角多在 43°–50°
+  const FOCAL = 1.15;
+  /** 画面上的一组点和它们的真实尺寸（米）相比，每米占多少画面高度。点越近，占得越多 */
+  function perMetre(img, world, ids, aspect) {
+    const spread = (get) => { const v = ids.map(get), m = v.reduce((a, b) => [a[0] + b[0] / v.length, a[1] + b[1] / v.length], [0, 0]); return Math.sqrt(v.reduce((q, b) => q + (b[0] - m[0]) ** 2 + (b[1] - m[1]) ** 2, 0)); };
+    return spread((i) => [img[i].x * aspect, img[i].y]) / Math.max(spread((i) => [world[i].x, world[i].y]), 1e-4);
+  }
+  const PALM = [0, 1, 2, 5, 9, 13, 17];
+  /**
+   * 只看得见手（手肘、小臂在画面外）时，估出手腕相对同侧肩膀在哪（米，MediaPipe 的方向）。
+   * 手在画面里多大 → 离镜头多远；肩膀的位置看人体模型，人体也没认出来就从脸往下推。
+   * side：被拍者的哪只手。返回 { rel: {x,y,z}, len: 整条胳膊多长 }，没有脸也没有肩膀时返回 null。
+   */
+  function handReach({ hand, world, side, face, pose, aspect = 1 }) {
+    if (!hand || !world) return null;
+    const lift = (p, z) => ({ x: (p.x - 0.5) * aspect * z / FOCAL, y: (p.y - 0.5) * z / FOCAL, z });
+    const d3 = (a, b) => Math.hypot((a.x - b.x) * aspect, a.y - b.y, ((a.z || 0) - (b.z || 0)) * aspect);
+    const lm = pose && pose.lm, sees = lm && pose.world && [11, 12].every((i) => (lm[i].visibility ?? 1) >= VISIBLE);
+    // 脸宽（两外眼角 8.9 厘米）和脸长（额头到下巴 17.7 厘米）各估一次，取平均
+    const zFace = face ? FOCAL / ((d3(face[33], face[263]) / 0.089 + d3(face[10], face[152]) / 0.177) / 2) : null;
+    if (!zFace && !sees) return null;
+    const own = side === 'left' ? 11 : 12;
+    let S, L = 0.53;
+    if (sees) {
+      const z = zFace ? zFace + 0.05 : FOCAL / perMetre(lm, pose.world, [0, 7, 8, 11, 12], aspect), a = pose.world[11], b = pose.world[12];
+      S = lift(lm[own], z); S.z += pose.world[own].z - (a.z + b.z) / 2;
+      L = clamp(1.4 * Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z), 0.34, 0.6);
+    } else {
+      const eye = lift({ x: (face[33].x + face[263].x) / 2, y: (face[33].y + face[263].y) / 2 }, zFace);
+      S = { x: eye.x + (side === 'left' ? 0.17 : -0.17), y: eye.y + 0.25, z: eye.z + 0.05 };
+    }
+    // 离镜头近的手在画面里会偏高偏外；角色是从远处看的，全按透视还原反而和镜子里看到的对不上，所以取一半
+    const zHand = FOCAL / perMetre(hand, world, PALM, aspect), W = { ...lift(hand[0], (zHand + S.z) / 2), z: zHand };
+    return { rel: { x: W.x - S.x, y: W.y - S.y, z: clamp(W.z - S.z, -L, 0) }, len: L }; // 手不会在肩膀后面：估出来在后面，多半是手比常人小
+  }
+
+  /**
+   * 把识别到的手按离人体两个手腕的远近分给左右手（识别模型自带的左右标签在镜像、背对时会错）。
+   * labels：手部模型认为是被拍者的哪只手。人体模型看不见手腕时（只露手）靠它分。
+   */
+  function assignHands(handLms, handWorlds, poseLm, aspect = 1, labels = null) {
     const out = { left: null, right: null };
-    if (!poseLm || !handLms) return out;
+    if (!handLms) return out;
+    const used = new Set();
+    if (poseLm) near();
+    if (labels) handLms.forEach((_, k) => {
+      if (used.has(k)) return;
+      const side = labels[k], free = !out[side] ? side : null; // 两只手都标成同一边时，后一只给另一边
+      const to = free || (labels.filter((l) => l === side).length > 1 ? (side === 'left' ? 'right' : 'left') : null);
+      if (to && !out[to]) { out[to] = handWorlds[k]; used.add(k); }
+    });
+    return out;
+    function near() {
     const d = (h, i) => Math.hypot((h[0].x - poseLm[i].x) * aspect, h[0].y - poseLm[i].y);
     const pairs = [];
-    handLms.forEach((h, k) => { pairs.push([d(h, 15), k, 'left'], [d(h, 16), k, 'right']); });
+    const shown = (i) => !labels || ((poseLm[i].visibility ?? 1) >= VISIBLE && poseLm[i].y < 1.03);
+    handLms.forEach((h, k) => { if (shown(15)) pairs.push([d(h, 15), k, 'left']); if (shown(16)) pairs.push([d(h, 16), k, 'right']); });
     pairs.sort((a, b) => a[0] - b[0]);
-    const used = new Set();
     for (const [dist, k, side] of pairs) if (dist < 0.2 && !out[side] && !used.has(k)) { out[side] = handWorlds[k]; used.add(k); }
-    return out;
+    }
+  }
+
+  /**
+   * 一组关键点的去抖：不动时压得狠，动得快时几乎不压，跳舞时手脚才跟得上。
+   * x、y、z 共用同一个强度（按三维速度算），方向不会被压歪；可信度低的点多压一点。隔太久没更新就重新开始。
+   * cutoff：静止时的截止频率（Hz）；gain：速度每快 1 米/秒，截止频率加多少。
+   */
+  function createPointSmoother({ cutoff = 1.5, gain = 6, gapMs = 300 } = {}) {
+    let last = null, speed = [], t0 = 0;
+    const alpha = (fc, dt) => { const r = 2 * Math.PI * fc * dt; return r / (r + 1); };
+    return {
+      reset() { last = null; },
+      next(pts, t) {
+        if (!pts) return pts;
+        const dt = (t - t0) / 1000;
+        if (!last || last.length !== pts.length || dt > gapMs / 1000 || dt <= 0) { last = pts.map((p) => ({ ...p })); speed = pts.map(() => [0, 0, 0]); t0 = t; return last; }
+        t0 = t;
+        last = pts.map((p, i) => {
+          const q = last[i], v = speed[i], a = alpha(2.5, dt);
+          v[0] += a * ((p.x - q.x) / dt - v[0]); v[1] += a * ((p.y - q.y) / dt - v[1]); v[2] += a * ((p.z - q.z) / dt - v[2]);
+          const k = alpha((cutoff + gain * Math.hypot(...v)) * (0.35 + 0.65 * (p.visibility ?? 1)), dt);
+          return { ...p, x: q.x + k * (p.x - q.x), y: q.y + k * (p.y - q.y), z: q.z + k * (p.z - q.z) };
+        });
+        return last;
+      },
+    };
+  }
+
+  // 左右成对的点（脸 1–10、肩到脚 11–32）
+  const PAIR = Array.from({ length: 33 }, (_, i) => (i === 0 ? 0 : i <= 3 ? i + 3 : i <= 6 ? i - 3 : i % 2 ? i + 1 : i - 1));
+  /**
+   * 快动作时模型偶尔有一两帧把正面认成背面（左右对调），角色会猛地转身再转回来。
+   * 真转身时肩膀在画面里会先变窄再翻过来；肩膀还很宽就突然翻面的，把左右换回来。连续半秒都是反的才信。
+   */
+  function createFlipGuard() {
+    let facing = 0, since = null;
+    return {
+      reset() { facing = 0; since = null; },
+      next({ lm, world }, t) {
+        const a = world[11], b = world[12], c = (a.x - b.x) / Math.max(Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z), 1e-4);
+        if (Math.abs(c) < 0.5) { facing = c; since = null; return { lm, world }; } // 侧身：接下来朝哪边转都可能
+        if (!facing || Math.abs(facing) < 0.5 || Math.sign(c) === Math.sign(facing)) { facing = c; since = null; return { lm, world }; }
+        since ??= t;
+        if (t - since > 500) { facing = c; since = null; return { lm, world }; }
+        return { lm: PAIR.map((i) => lm[i]), world: PAIR.map((i) => world[i]) };
+      },
+    };
+  }
+
+  /**
+   * 单个摄像头看不出前后，模型常把胳膊、小腿猜得过于朝前。骨头长度是固定的：
+   * 画面里看着越长，前后能歪的就越少。左右上下用画面里的位置，前后超出骨头长度允许的部分收回来。
+   */
+  function createDepthFix() {
+    const CHAINS = [[11, 13, 15], [12, 14, 16], [23, 25, 27], [24, 26, 28]], TAIL = { 15: [17, 19, 21], 16: [18, 20, 22], 27: [29, 31], 28: [30, 32] }, L = {};
+    let k = null;
+    return {
+      reset() { k = null; for (const i of Object.keys(L)) delete L[i]; },
+      next(lm, world, aspect) {
+        const core = [11, 12, 23, 24, 25, 26, 27, 28];
+        if (!core.every((i) => (lm[i].visibility ?? 1) >= VISIBLE && lm[i].y < 1.03)) return world; // 看不全时量不准一米有多长
+        const now = perMetre(lm, world, core, aspect); k = k === null ? now : k + (now - k) * 0.15;
+        const out = world.map((p) => ({ ...p }));
+        for (const [r, m, e] of CHAINS) for (const [a, b] of [[r, m], [m, e]]) {
+          const w = { x: world[b].x - world[a].x, y: world[b].y - world[a].y, z: world[b].z - world[a].z }, wl = Math.hypot(w.x, w.y, w.z);
+          let x = (lm[b].x - lm[a].x) * aspect / k, y = (lm[b].y - lm[a].y) / k; const d = Math.hypot(x, y);
+          // 骨头多长：从模型给的长度起步，画面里见过更长的就跟着变长
+          const old = L[b] ?? wl; L[b] = clamp(d > old ? old + (d - old) * 0.15 : old + (wl - old) * 0.01, wl * 0.8, wl * 1.3);
+          const cut = d > L[b] ? L[b] / d : 1; x *= cut; y *= cut;
+          const room = Math.sqrt(Math.max(0, (L[b] * 1.02) ** 2 - x * x - y * y)), z = clamp(w.z, -room, room);
+          out[b] = { ...world[b], x: out[a].x + x, y: out[a].y + y, z: out[a].z + z };
+        }
+        for (const [j, tail] of Object.entries(TAIL)) for (const i of tail) for (const q of ['x', 'y', 'z']) out[i][q] = world[i][q] - world[j][q] + out[j][q];
+        return out;
+      },
+    };
+  }
+
+  /**
+   * 整个人的移动：左右走了多远、跳起来多高（米）。人体模型的三维坐标以胯为原点，人走动、起跳时它不变，所以要另外从画面里量。
+   * 两只脚都看得见才算；返回 { x 正 = 图像右侧, lift 离地 }，看不见脚返回 null。
+   */
+  function createRootTracker() {
+    const BODY = [11, 12, 23, 24, 25, 26, 27, 28];
+    let k = 0, x0 = null, ground = null, t0 = 0;
+    return {
+      reset() { x0 = ground = null; k = 0; },
+      update(lm, world, aspect, t) {
+        const sees = lm && world && BODY.every((i) => (lm[i].visibility ?? 1) >= VISIBLE && lm[i].y < 1.03);
+        if (!sees) { if (t - t0 > 1000) x0 = ground = null; return null; }
+        const dt = clamp((t - t0) / 1000, 0, 0.2), fresh = ground === null; t0 = t;
+        const now = perMetre(lm, world, BODY, aspect); k = fresh ? now : k + (now - k) * (1 - Math.exp(-dt / 0.4));
+        const x = ((lm[23].x + lm[24].x) / 2) * aspect, foot = Math.max(...[27, 28, 29, 30, 31, 32].map((i) => lm[i].y));
+        if (fresh) { x0 = x; ground = foot; }
+        x0 += (x - x0) * (1 - Math.exp(-dt / 5)); // 站到一边不走了，慢慢回到中间
+        // 地面在画面里的高度：脚更低就马上跟（人走近了），更高时慢慢跟（可能是跳起来，也可能是往后退）
+        ground += (foot - ground) * (1 - Math.exp(-dt / (foot > ground ? 0.05 : 1.5)));
+        const up = (ground - foot) / k;
+        return { x: (x - x0) / k, lift: clamp((up - 0.05) * 1.15, 0, 0.6) };
+      },
+    };
   }
 
   /**
@@ -250,5 +424,5 @@
     return true;
   }
 
-  return { createBodySolver, assignHands, plausible, defaultRest, math: { qmul, qinv, qrot, slerp, qangle, axisAngle, norm, sub, dot, cross, ID } };
+  return { createBodySolver, assignHands, handReach, perMetre, createPointSmoother, createRootTracker, createFlipGuard, createDepthFix, plausible, defaultRest, math: { qmul, qinv, qrot, slerp, qangle, axisAngle, norm, sub, dot, cross, ID } };
 });

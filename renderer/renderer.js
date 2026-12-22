@@ -32,11 +32,25 @@
       } catch (err) { console.error('[desk-pet] 捏脸数据没用上，显示原来的样子', err); }
     }
     window.addEventListener('resize', () => avatar.resize(innerWidth, innerHeight));
+    // 面捕时张开手、走动、跳起会伸出窗口：要出去了马上拉远一点，收回来后慢慢还原。脚在窗口里的位置不变
+    let zoom = 1;
+    const keepInFrame = (dt) => {
+      const v = avatar.fitView(), low = v.y - v.h / 2, aspect = innerWidth / innerHeight; let need = 1;
+      if (avatar.tracked) for (const n of ['leftHand', 'rightHand', 'leftFoot', 'rightFoot', 'head']) {
+        const [x, y] = avatar.bonePosition(n), pad = (n.endsWith('Hand') ? 0.17 : 0.12) * avatar.size;
+        need = Math.max(need, (Math.abs(x) + pad) * 2 / (v.h * aspect), (y + (n === 'head' ? 0.3 * avatar.size : pad) - low) / v.h);
+      }
+      need = Math.min(need, 1.45);
+      const to = zoom + (need - zoom) * (1 - Math.exp(-dt / (need > zoom ? 0.12 : 2.5)));
+      if (Math.abs(to - zoom) < 1e-4) return;
+      zoom = to < 1.002 ? 1 : to; avatar.setView({ x: v.x, y: low + v.h * zoom / 2, h: v.h * zoom });
+    };
     let last = performance.now();
     const loop = (now) => {
       requestAnimationFrame(loop);
       if (now - last < 1000 / 30 - 2) return; // 常驻程序，限 30 帧省电
       avatar.update((now - last) / 1000);
+      keepInFrame(Math.min(0.1, (now - last) / 1000));
       last = now;
       avatar.render();
     };

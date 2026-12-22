@@ -101,7 +101,7 @@ async function withServer(fn) {
 function page(url, expr, secs) {
   return new Promise((resolve, reject) => {
     const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
-    const p = spawn(require('electron'), [path.join(ROOT, 'scripts/run-page.cjs'), url, expr, String(secs)], { env, stdio: ['ignore', 'pipe', 'inherit'] });
+    const p = spawn(require('electron'), [path.join(ROOT, 'scripts/run-page.cjs'), '--', url, expr, String(secs)], { env, stdio: ['ignore', 'pipe', 'inherit'] });
     let out = ''; p.stdout.on('data', (d) => { out += d; });
     p.on('exit', (c) => { const m = out.match(/^RESULT:(.*)$/m); if (c === 0 && m) resolve(JSON.parse(m[1])); else reject(new Error(`页面没跑完：${url}`)); });
   });
@@ -112,7 +112,9 @@ async function check(name) {
   if (!fs.existsSync(vrmOf(name))) { ok(false, `没有 models/vrm/${name}.vrm（check 只支持 3D，2D 用 demo/tools/probe-params.html?model=${name}）`); return; }
   const r = await withServer((base) => page(`${base}/demo/tools/photo-check.html?model=${encodeURIComponent(name)}`, 'window.report', 90));
   ok(r.pose.bones >= 12, `弓步照：身体、手臂、腿都有结果（${r.pose.bones} 根骨骼）`);
-  ok(r.woman_hands.bones === 0, '双手挡脸照：识别模型会认错人体，身体应停在待机');
+  const w = r.woman_hands.names, has = (n) => w.includes(n);
+  ok(!has('hips') && !has('spine') && !has('leftUpperLeg'), '双手挡脸照：识别模型会认错人体，躯干和腿应停在待机');
+  ok(['leftUpperArm', 'leftLowerArm', 'rightUpperArm', 'rightLowerArm'].every(has), '双手挡脸照：两条手臂从手反推，应该都跟上（看图核对一上一下）');
   const want = { victory: [0, 0, 1, 1], pointing_up: [0, 1, 1, 1], fist: [1, 1, 1, 1], thumb_up: [1, 1, 1, 1] };
   for (const [k, w] of Object.entries(want)) {
     const c = Object.values(r[k].curl);
