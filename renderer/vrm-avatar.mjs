@@ -3,6 +3,8 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
+import { canCustomize, createCustomizer } from './vrm-custom.mjs';
+import { sanitizeLook } from './look.mjs';
 import { faceTargets, gaze, readFaceTraits } from './vrm-face.mjs';
 
 const FOV = 20;
@@ -41,12 +43,12 @@ export async function createVrmAvatar({ canvas, url, width, height, pixelRatio =
     node[name] = n;
     rest[name] = n.getWorldPosition(new THREE.Vector3()).toArray();
   }
-  const full = { ...self.BodySolver.defaultRest(), ...rest };
-  const solver = self.BodySolver.createBodySolver({ mirror, rest: full });
+  const makeSolver = () => self.BodySolver.createBodySolver({ mirror, rest: { ...self.BodySolver.defaultRest(), ...rest } });
+  let solver = makeSolver();
   // 镜头数值是按 pixiv 女孩（身高 1.54 米）调的，别的角色按身高等比缩放
   const box = new THREE.Box3().setFromObject(vrm.scene);
   const size = (box.max.y - box.min.y) / 1.54;
-  const hipsRestY = node.hips.position.y;
+  let hipsRestY = node.hips.position.y;
   const feet = ['leftFoot', 'rightFoot', 'leftToes', 'rightToes'].filter((n) => node[n]);
 
   // ---- 待机姿势 ----
@@ -76,6 +78,19 @@ export async function createVrmAvatar({ canvas, url, width, height, pixelRatio =
       FINGERS.forEach((f) => ['Proximal', 'Intermediate', 'Distal'].forEach((k) => { p['left' + f + k] = IDENT; }));
     }
     return p;
+  }
+
+  // ---- 捏脸 ----
+  const custom = canCustomize(vrm) ? createCustomizer(vrm, node) : null; // 要趁还是 T 字姿势时记录原始状态
+  let look = null;
+  /** 换上捏脸数据（look.mjs 的格式）；live：正在拖滑杆，表情先不重算。模型不支持时抛错。 */
+  function setLook(raw, opts) {
+    if (!custom) throw new Error('这个模型还不支持捏脸，目前只支持 3D 女孩');
+    look = sanitizeLook(raw);
+    if (!custom.apply(look, opts)) return;
+    for (const name of Object.keys(node)) rest[name] = custom.restOf(name);
+    hipsRestY = node.hips.position.y;
+    solver = makeSolver();
   }
 
   // ---- 每帧 ----
@@ -134,24 +149,33 @@ export async function createVrmAvatar({ canvas, url, width, height, pixelRatio =
     expr('blinkLeft', face.blinkL); expr('blinkRight', face.blinkR);
     for (const k of ['aa', 'happy', 'relaxed', 'surprised']) expr(k, face[k]);
     if (vrm.lookAt) { vrm.lookAt.yaw = face.yaw; vrm.lookAt.pitch = face.pitch; }
+    if (custom) custom.animate(time);
     vrm.update(dt);
   }
 
   // ---- 镜头 ----
   let view = { x: 0, y: 0.93 * size, h: 2.0 * size }; // 头顶留出气泡的位置
-  /** x、y：画面中心对准的位置（米），h：画面高度对应多少米。 */
+  /** x、y：画面中心对准的位置（米），h：画面高度对应多少米，yaw：绕角色转多少度。 */
   function setView(v) {
     view = { ...view, ...v };
     const d = view.h / 2 / Math.tan(rad(FOV / 2));
-    camera.position.set(view.x, view.y, d);
+    const a = rad(view.yaw || 0); // 绕着角色转，灯跟着镜头走
+    camera.position.set(view.x + Math.sin(a) * d, view.y, Math.cos(a) * d);
     camera.lookAt(view.x, view.y, 0);
+    sun.position.set(0.6 * Math.cos(a) + 2 * Math.sin(a), 1.4, 2 * Math.cos(a) - 0.6 * Math.sin(a));
   }
   function resize(w, hh) { renderer.setSize(w, hh, false); canvas.style.width = `${w}px`; canvas.style.height = `${hh}px`; camera.aspect = w / hh; camera.updateProjectionMatrix(); }
   resize(width, height); setView({});
 
   return {
-    vrm, renderer, camera, solver, node, rest, face, size,
+    vrm, renderer, camera, node, rest, face, size,
     meta: vrm.meta,
+    get solver() { return solver; },
+    get look() { return look; },
+    setLook,
+    originalColor(id) { return custom && custom.originalColor(id); },
+    /** 全身入镜的取景：脚的位置不变，长高了就拉远 */
+    fitView() { const h = look ? Math.max(2, custom.top(look) + 0.27) : 2 * size; return { x: 0, y: h / 2 - 0.07 * size, h }; },
     update, setView, resize,
     render() { renderer.render(scene, camera); },
     /** frame：{ params, pose:{lm,world}, hands:{left,right}, calibrating }，null = 交还给待机动作 */

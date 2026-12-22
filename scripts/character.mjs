@@ -1,6 +1,7 @@
 // 换角色的命令行工具（流程见 .claude/skills/desk-pet-character/SKILL.md）：
 //   npm run character -- inspect <文件.vrm | 文件.model3.json>   授权、骨骼、表情 / 参数齐不齐
 //   npm run character -- check <模型名>                          3D：真实照片核对 + 外观表情拼图
+//   npm run character -- looks                                捏脸：每个滑杆两头、表情、配饰、随机结果的拼图
 //   npm run character -- record <模型名>                         录演示视频 + 抽帧拼图
 // 模型名 = models/vrm/<模型名>.vrm 或 models/<模型名>/<模型名>.model3.json。产物都在 demo/out/。
 import fs from 'node:fs';
@@ -93,6 +94,14 @@ async function check(name) {
   console.log(`看图确认：demo/out/${name}-photo.jpg、demo/out/${name}-look.jpg`);
 }
 
+async function looks() {
+  const r = await withServer((base) => page(`${base}/demo/tools/look-check.html`, 'window.report', 90));
+  ok(r.liveMs < 33, `拖滑杆每次 ${r.liveMs} ms，松手 ${r.fullMs} ms，共 ${r.shots} 格`);
+  const n = await withServer((base) => page(`${base}/studio/index.html`, 'window.__studio && document.querySelectorAll("input[type=range]").length', 20));
+  ok(n > 0, `捏脸网页能打开，脸部滑杆 ${n} 个`);
+  console.log('看图确认：demo/out/look-face.jpg、look-body.jpg、look-mix.jpg');
+}
+
 async function record(name) {
   const t0 = Date.now();
   const rec = await withServer((base) => page(`${base}/demo/index.html?record=1&model=${encodeURIComponent(name)}`, 'window.__rec && window.__rec.finished && window.__rec', 600));
@@ -106,6 +115,7 @@ async function record(name) {
 
 if (cmd === 'inspect' && arg) { if (/\.model3\.json$/.test(arg)) inspectLive2d(arg); else inspectVrm(arg); }
 else if (cmd === 'check' && arg) await check(arg);
+else if (cmd === 'looks') await looks();
 else if (cmd === 'record' && arg) await record(arg);
-else { console.log(fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(0, 5).map((l) => l.replace(/^\/\/ ?/, '')).join('\n')); process.exit(2); }
+else { console.log(fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(0, 6).map((l) => l.replace(/^\/\/ ?/, '')).join('\n')); process.exit(2); }
 process.exit(bad ? 1 : 0);

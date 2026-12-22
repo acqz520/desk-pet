@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>捏脸 · desk-pet</title>
+<link rel="stylesheet" href="studio.css">
+<script type="importmap">{"imports":{"three":"../node_modules/three/build/three.module.min.js","three/addons/":"../node_modules/three/examples/jsm/","@pixiv/three-vrm":"../node_modules/@pixiv/three-vrm/lib/three-vrm.module.min.js"}}</script>
+</head>
+<body>
+<main>
+  <section class="stage" aria-label="角色预览">
+    <canvas id="view"></canvas>
+    <p class="loading" id="loading" role="status">正在请她出来…</p>
+    <div class="views" role="group" aria-label="镜头">
+      <button type="button" data-view="face">看脸</button><button type="button" data-view="body">看全身</button>
+    </div>
+    <div class="moods" role="group" aria-label="试试表情">
+      <button type="button" data-mood="smile">微笑</button><button type="button" data-mood="laugh">大笑</button><button type="button" data-mood="shut">闭眼</button><button type="button" data-mood="wave">挥手</button>
+    </div>
+  </section>
+  <section class="panel" aria-label="调节">
+    <div class="tabs" role="tablist">
+      <button type="button" role="tab" id="t-face" aria-controls="tab" data-tab="face">脸</button>
+      <button type="button" role="tab" id="t-body" aria-controls="tab" data-tab="body">体型</button>
+      <button type="button" role="tab" id="t-color" aria-controls="tab" data-tab="color">颜色</button>
+      <button type="button" role="tab" id="t-acc" aria-controls="tab" data-tab="acc">配饰</button>
+    </div>
+    <div class="body" id="tab" role="tabpanel" tabindex="-1"></div>
+    <footer>
+      <div class="tools">
+        <button type="button" id="random">随机一个</button><button type="button" id="undo" disabled>撤销</button><button type="button" id="reset">重置</button><button type="button" id="share">分享码</button>
+      </div>
+      <button type="button" class="go" id="desk">放到桌面</button>
+    </footer>
+  </section>
+</main>
+<p class="toast" id="toast" role="status" aria-live="polite"></p>
+<dialog id="dlg" aria-labelledby="dlg-h">
+  <form method="dialog">
+    <h2 id="dlg-h">分享码</h2>
+    <label for="mine">这个角色的分享码</label>
+    <div class="row"><input id="mine" readonly><button type="button" id="copy">复制</button></div>
+    <label for="code">用别人的分享码</label>
+    <div class="row"><input id="code" placeholder="PET1.…" autocomplete="off" spellcheck="false"><button type="button" id="use">换上</button></div>
+    <p class="err" id="err" role="alert"></p>
+    <button class="close" value="close">关闭</button>
+  </form>
+</dialog>
+<script src="../renderer/tracking/body-solver.js"></script>
+<script type="module" src="studio.mjs"></script>
+</body>
+</html>

@@ -1,0 +1,46 @@
+<!doctype html><meta charset="utf-8"><title>捏脸核对</title>
+<script type="importmap">{"imports":{"three":"../../node_modules/three/build/three.module.min.js","three/addons/":"../../node_modules/three/examples/jsm/","@pixiv/three-vrm":"../../node_modules/@pixiv/three-vrm/lib/three-vrm.module.min.js"}}</script>
+<script src="../../renderer/tracking/body-solver.js"></script><canvas id="c"></canvas>
+<script type="module">
+// 把每个滑杆推到两头、各种表情、极端动作、配饰、随机结果都拍下来拼图：demo/out/look-{face,body,mix}.jpg。命令：npm run character -- looks
+import { createVrmAvatar } from '../../renderer/vrm-avatar.mjs';
+import { SLIDERS, ACCESSORIES, defaultLook, randomLook } from '../../renderer/look.mjs';
+const W = 300, H = 380;
+const avatar = await createVrmAvatar({ canvas: document.getElementById('c'), url: '../../models/vrm/Pixiv.vrm', width: W, height: H, pixelRatio: 1 });
+const P0 = { ParamAngleX: 0, ParamAngleY: 0, ParamAngleZ: 0, ParamMouthForm: 0, ParamMouthOpenY: 0, ParamEyeLOpen: 1, ParamEyeROpen: 1, ParamEyeBallX: 0, ParamEyeBallY: 0, ParamBrowLY: 0, ParamBrowRY: 0 };
+const SHUT = { ParamEyeLOpen: 0, ParamEyeROpen: 0 }, LAUGH = { ParamMouthForm: 1, ParamMouthOpenY: 1, ParamEyeLOpen: 0.6, ParamEyeROpen: 0.6 };
+const look = (sliders = {}, colors = {}, acc = []) => { const l = defaultLook(); Object.assign(l.sliders, sliders); return { ...l, colors, acc }; };
+const times = [];
+function shot(l, { near, p, yaw = 0, pose } = {}) {
+  const t0 = performance.now(); avatar.setLook(l); times.push(performance.now() - t0);
+  avatar.setTracking(near || p ? { params: { ...P0, ...p }, pose: null } : null);
+  const solve = pose && pose(avatar);
+  avatar.setView(near ? { x: 0, y: avatar.rest.head[1] + 0.05, h: 0.42 * Math.max(1, 1 + 0.45 * l.sliders.head), yaw } : { ...avatar.fitView(), yaw });
+  for (let i = 0; i < 40; i++) avatar.update(1 / 30);
+  if (solve) solve();
+  avatar.render(); return avatar.renderer.domElement;
+}
+async function sheet(name, cols, cells) {
+  const c = document.createElement('canvas'), rows = Math.ceil(cells.length / cols); c.width = W * cols; c.height = H * rows; const g = c.getContext('2d');
+  g.fillStyle = '#e9e4f5'; g.fillRect(0, 0, c.width, c.height); g.font = '700 20px sans-serif'; g.fillStyle = '#c00';
+  cells.forEach(([label, l, o], i) => { const x = (i % cols) * W, y = Math.floor(i / cols) * H; g.drawImage(shot(l, o), x, y, W, H); g.fillText(label, x + 8, y + 24); });
+  await fetch(`/__save?path=demo/out/look-${name}.jpg`, { method: 'POST', body: await new Promise((f) => c.toBlob(f, 'image/jpeg', 0.88)) });
+}
+const near = { near: true }, face = SLIDERS.filter((s) => s.group === 'face'), body = SLIDERS.filter((s) => s.group === 'body');
+await sheet('face', 8, [['原样', look(), near], ['原样闭眼', look(), { near, p: SHUT }], ...face.flatMap((s) => [[`${s.part}${s.label} ${s.lo}`, look({ [s.id]: -1 }), near], [`${s.part}${s.label} ${s.hi}`, look({ [s.id]: 1 }), near]])]);
+// 深蹲 + 弯手肘：直接转骨骼，看比例改了以后关节歪不歪
+const squat = (a) => () => {
+  const n = a.node, set = (k, x, y, z) => n[k].rotation.set(x, y, z, 'YXZ');
+  for (const [s, k] of [['left', 1], ['right', -1]]) { set(s + 'UpperLeg', -1.4, 0, k * 0.25); set(s + 'LowerLeg', 1.7, 0, 0); set(s + 'Foot', -0.3, 0, 0); set(s + 'UpperArm', 0, 0, -k * 0.3); set(s + 'LowerArm', 0, 0, k * 1.6); }
+  n.hips.position.y -= 0.5; a.vrm.update(0);
+};
+const big = Object.fromEntries(['eyeSize', 'eyeOpen', 'eyeGap', 'eyeTilt', 'iris'].map((k) => [k, 1])), small = Object.fromEntries(['eyeSize', 'eyeOpen', 'eyeTilt', 'iris'].map((k) => [k, -1]));
+await sheet('body', 8, [['原样', look()], ...body.flatMap((s) => [[`${s.label} ${s.lo}`, look({ [s.id]: -1 })], [`${s.label} ${s.hi}`, look({ [s.id]: 1 })]]), ['原样侧面', look(), { yaw: 60 }],
+  ['大头短腿', look({ head: 1, leg: -1, arm: -1, hairLen: -1 })], ['大头短腿 深蹲', look({ head: 1, leg: -1, arm: -1, hairLen: -1 }), { pose: squat, yaw: 30 }], ['胖长腿 深蹲', look({ build: 1, leg: 1, arm: 1 }), { pose: squat, yaw: 30 }],
+  ['大眼 闭眼', look(big), { near, p: SHUT }], ['大眼 大笑', look(big), { near, p: LAUGH }], ['小眼 闭眼', look(small), { near, p: SHUT }], ['大嘴尖下巴 大笑', look({ mouthSize: 1, chinSharp: 1, chinLen: 1 }), { near, p: LAUGH }]]);
+let seed = 20; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+const rl = Array.from({ length: 8 }, () => randomLook(rnd));
+await sheet('mix', 8, [...ACCESSORIES.map((a) => [a.label, look({}, {}, [a.id]), a.id === 'tail' ? { yaw: 130 } : near]), ['眼镜侧面', look({}, {}, ['glasses', 'catEars']), { near, yaw: 50 }], ...rl.map((l, i) => [`随机 ${i + 1}`, l]), ...rl.map((l, i) => [`随机 ${i + 1}`, l, near])]);
+const l1 = performance.now(); for (let i = 0; i < 10; i++) avatar.setLook(look({ eyeSize: i / 10 }), { live: true });
+window.report = { liveMs: +((performance.now() - l1) / 10).toFixed(1), fullMs: +(times.reduce((a, b) => a + b) / times.length).toFixed(1), shots: times.length };
+</script>

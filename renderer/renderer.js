@@ -20,6 +20,14 @@
   async function setup3d() {
     const { createVrmAvatar } = await import('./vrm-avatar.mjs');
     avatar = await createVrmAvatar({ canvas, url: modelUrl, width: innerWidth, height: innerHeight });
+    if (params.get('look')) {
+      try {
+        const res = await fetch(params.get('look'));
+        if (!res.ok) throw new Error(`读不到捏脸数据（${res.status}）`);
+        avatar.setLook(await res.json());
+        avatar.setView(avatar.fitView());
+      } catch (err) { console.error('[desk-pet] 捏脸数据没用上，显示原来的样子', err); }
+    }
     window.addEventListener('resize', () => avatar.resize(innerWidth, innerHeight));
     let last = performance.now();
     const loop = (now) => {

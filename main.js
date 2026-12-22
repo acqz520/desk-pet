@@ -23,8 +23,13 @@ for (const f of fs.existsSync(path.join(ROOT, 'models/vrm')) ? fs.readdirSync(pa
   const id = path.basename(f, '.vrm');
   if (f.endsWith('.vrm') && !CHARACTERS.some((c) => c[1] === id)) CHARACTERS.push([`3D ${id}`, id, `models/vrm/${f}`]);
 }
-const modelPath = () => process.env.PET_MODEL || (CHARACTERS.find((c) => c[1] === settings.model) || CHARACTERS[0])[2];
-const petUrl = () => `pet://app/renderer/index.html?model=${encodeURIComponent('pet://app/' + modelPath())}`;
+// 捏脸网页（studio/）存下来的样子。网页和桌宠靠这个文件传数据：文件一变，桌宠就换上。
+const LOOK_FILE = path.join(ROOT, 'custom/look.json');
+const CUSTOM = ['我捏的角色', 'Custom', 'models/vrm/Pixiv.vrm'];
+const characters = () => (fs.existsSync(LOOK_FILE) ? [CUSTOM, ...CHARACTERS] : CHARACTERS);
+const modelPath = () => process.env.PET_MODEL || (characters().find((c) => c[1] === settings.model) || CHARACTERS[0])[2];
+const petUrl = () => `pet://app/renderer/index.html?model=${encodeURIComponent('pet://app/' + modelPath())}`
+  + (settings.model === 'Custom' && !process.env.PET_MODEL && fs.existsSync(LOOK_FILE) ? `&look=${encodeURIComponent(`pet://app/custom/look.json?t=${Date.now()}`)}` : '');
 
 // 用自定义协议提供项目内文件，渲染层用 fetch/XHR 读模型时不受 file:// 限制。
 protocol.registerSchemesAsPrivileged([
@@ -136,6 +141,7 @@ const togglePet = () => setPetVisible(!(win && win.isVisible()));
 global.__deskPet = {
   togglePet,
   setCharacter,
+  openStudio,
   state: () => ({ model: settings.model, characters: trayMenu && trayMenu.items.find((i) => i.label === '角色').submenu.items.map((i) => [i.label, i.checked]), visible: !!(win && win.isVisible()), title: tray && tray.getTitle(), menu: trayMenu && trayMenu.items[0].label, saved: settings.visible }),
 };
 
@@ -154,14 +160,49 @@ function createTray() {
   buildTrayMenu();
 }
 
-function setCharacter(id) {
-  if (settings.model === id || !win) return;
+function setCharacter(id, { reload = false } = {}) {
+  if ((settings.model === id && !reload) || !win) return;
   settings.model = id;
   saveSettings();
   tracking = false; // 重新加载页面，面捕随之停掉
   win.loadURL(petUrl());
   buildTrayMenu();
 }
+
+// 网页上点「放到桌面」后换上新样子，藏着的话也显示出来
+function watchLook() {
+  fs.mkdirSync(path.dirname(LOOK_FILE), { recursive: true });
+  const stamp = () => { try { return fs.statSync(LOOK_FILE).mtimeMs; } catch { return 0; } };
+  let seen = stamp(), timer;
+  fs.watch(path.dirname(LOOK_FILE), () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      const now = stamp();
+      if (!now || now === seen || process.env.PET_MODEL) return;
+      seen = now;
+      setCharacter('Custom', { reload: true });
+      setPetVisible(true);
+    }, 150);
+  });
+}
+
+let studio = null;
+function openStudio() {
+  if (studio) { studio.show(); studio.focus(); return; }
+  studio = new BrowserWindow({
+    width: 1120, height: 760, minWidth: 720, minHeight: 560, title: '捏脸', backgroundColor: '#efe9f7',
+    webPreferences: { preload: path.join(ROOT, 'studio/preload.js'), contextIsolation: true, nodeIntegration: false },
+  });
+  studio.loadURL('pet://app/studio/index.html');
+  studio.on('closed', () => { studio = null; });
+  app.focus({ steal: true });
+}
+ipcMain.handle('save-look', (e, json) => {
+  if (!studio || e.sender !== studio.webContents) throw new Error('只接受捏脸窗口的请求');
+  if (typeof json !== 'string' || json.length > 20000) throw new Error('数据不对');
+  JSON.parse(json); // 不是 JSON 就抛错；内容由读取方过滤
+  fs.writeFileSync(LOOK_FILE, json);
+});
 
 function buildTrayMenu() {
   if (!tray) return;
@@ -176,8 +217,9 @@ function buildTrayMenu() {
     {
       label: '角色',
       enabled: !process.env.PET_MODEL,
-      submenu: CHARACTERS.map(([label, id]) => ({ label, type: 'radio', checked: settings.model === id, click: () => setCharacter(id) })),
+      submenu: characters().map(([label, id]) => ({ label, type: 'radio', checked: settings.model === id, click: () => setCharacter(id) })),
     },
+    { label: '捏脸…', click: openStudio },
     { type: 'separator' },
     tracking
       ? { label: '关闭面捕', click: () => sendTracking('stop') }
@@ -237,6 +279,7 @@ app.whenReady().then(() => {
   session.defaultSession.setPermissionCheckHandler((wc, permission) => permission === 'media' && isOwn(wc));
   createWindow();
   createTray();
+  watchLook();
 });
 
 app.on('window-all-closed', () => app.quit());

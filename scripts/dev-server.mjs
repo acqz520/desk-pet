@@ -2,6 +2,7 @@
 //   node scripts/dev-server.mjs [port]
 // POST /__save?path=demo/xxx.json      把请求体写到项目内 demo/ 下（不允许写到别处）
 // POST /__frame?i=12                   写一帧到 demo/out/frames/00012.jpg
+// POST /__look                         把捏脸数据写到 custom/look.json，桌宠会马上换上
 // POST /__frames/reset                 清空 demo/out/frames
 import http from 'node:http';
 import fs from 'node:fs';
@@ -36,6 +37,17 @@ http.createServer(async (req, res) => {
       res.writeHead(200).end('ok');
       return;
     }
+    if (req.method === 'POST' && url.pathname === '/__look') { // 捏脸网页「放到桌面」：写给桌宠读
+      // 要求 JSON 类型：别的网站跨域发 JSON 会先被浏览器拦下，不能偷偷改你的桌宠
+      if (!/^application\/json/.test(req.headers['content-type'] || '')) { res.writeHead(415).end('need json'); return; }
+      const data = await body(req);
+      if (data.length > 20000) { res.writeHead(413).end('too big'); return; }
+      try { JSON.parse(data); } catch { res.writeHead(400).end('bad json'); return; }
+      fs.mkdirSync(path.join(ROOT, 'custom'), { recursive: true });
+      fs.writeFileSync(path.join(ROOT, 'custom/look.json'), data);
+      res.writeHead(200).end('ok');
+      return;
+    }
     if (req.method === 'POST' && url.pathname === '/__frames/reset') {
       fs.rmSync(FRAMES, { recursive: true, force: true });
       fs.mkdirSync(FRAMES, { recursive: true });
@@ -50,6 +62,7 @@ http.createServer(async (req, res) => {
       res.writeHead(200).end('ok');
       return;
     }
+    if (url.pathname === '/studio' || url.pathname === '/studio/') { res.writeHead(302, { Location: '/studio/index.html' }).end(); return; }
     const file = path.resolve(ROOT, '.' + decodeURIComponent(url.pathname));
     if (!inside(file, ROOT) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404).end('not found'); return; }
     res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store' });
