@@ -95,7 +95,7 @@ async function check(name) {
 }
 
 async function looks() {
-  const names = arg ? arg.split(',') : ['face', 'body', 'wear', 'style', 'soft', 'mix'];
+  const names = arg ? arg.split(',') : ['face', 'body', 'wear', 'style', 'soft', 'combo', 'mix'];
   const all = await withServer((base) => Promise.all([names.filter((n) => !['wear', 'style', 'soft'].includes(n)), ['wear'], ['style', 'soft']].map((g) => g.filter((n) => names.includes(n))).filter((g) => g.length).map((g) => page(`${base}/demo/tools/look-check.html?only=${g}`, 'window.report', 90))));
   const r = { liveMs: Math.min(...all.map((x) => x.liveMs)), fullMs: Math.max(...all.map((x) => x.fullMs)), shots: all.reduce((a, x) => a + x.shots, 0) };
   ok(r.liveMs < 33, `拖滑杆每次 ${r.liveMs} ms，松手 ${r.fullMs} ms，共 ${r.shots} 格`);

@@ -119,6 +119,9 @@ export function createWardrobe({ src, bone }) {
   /** 穿在裙子外面：下摆放宽，罩住裙腰 */
   const loosen = (M) => move(M, (p) => { const k = Math.abs(p.x) > 0.2 || p.y > 1.1 ? 1 : 1 + 0.2 * ramp(1.05, 0.88, p.y); return [p.x * k, p.y, p.z * (k + (k - 1) * 0.6)]; });
 
+  /** 围裙罩在裙子外面：越往下越放宽 */
+  const widen = (M) => move(M, (p) => { const k = 1 + 0.24 * ramp(0.95, 0.62, p.y); return [p.x * k, p.y, p.z * k]; });
+
   const hipW = (x, y) => {
     const t = ramp(0.95, 0.76, y), l = ramp(-0.09, 0.09, x);
     return [[B('hips'), 1 - t], [B('leftUpperLeg'), t * l], [B('rightUpperLeg'), t * (1 - l)]].filter((e) => e[1] > 0.001);
@@ -181,6 +184,7 @@ export function createWardrobe({ src, bone }) {
     tights: () => [{ m: legShell(0.99, 0.0, 0.002) }],
     sneaker: () => [{ m: smoothNormals(src('shoes')), base: 'shoes' }],
     boots: () => [{ m: smoothNormals(src('shoes')), base: 'shoes' }, { m: legShell(0.4, 0.05, 0.008, (y) => mix(0.046, 0.056, ramp(0.1, 0.36, y))) }, { m: legBand(0.4, 0.012, 0.02), dark: 0.8 }],
+    bootsIn: () => [{ m: smoothNormals(src('shoes')), base: 'shoes' }], // 穿长裤时靴筒在裤腿里，画出来会从膝盖戳出来
     barefoot: () => [],
     choker: () => [{ m: loft(2, 48, (r, a) => [Math.sin(a) * 0.0405, 1.349 - r * 0.012, -0.012 + Math.cos(a) * 0.0425], () => [[B('neck'), 1]], [3, 0.2]) }, { m: fromGeometry(new THREE.SphereGeometry(0.0085, 16, 12), at(0, 1.332, 0.032), [[B('neck'), 1]]), color: '#f4c542' }],
     scarf: () => [
@@ -209,14 +213,14 @@ export function createWardrobe({ src, bone }) {
   return {
     outfit(look) {
       const P = look.picks, out = [], skirted = ['skirt', 'midi', 'dress'].includes(P.bottom);
-      const put = (id, slot, extra = {}, alter = null) => { for (const [i, g] of once(`${id}|${alter ? alter.name : ''}`, () => parts[id]().map((x) => ({ ...x, m: alter ? alter(x.m) : x.m }))).entries()) out.push({ slot, id: `${id}${i}`, ...extra, ...g }); };
+      const put = (id, slot, extra = {}, alter = null) => { for (const [i, g] of once(`${id}|${alter ? alter.name : ''}`, () => parts[id]().map((x) => ({ ...x, m: alter ? Object.assign(alter(x.m), { grid: x.m.grid }) : x.m }))).entries()) out.push({ slot, id: `${id}${i}`, ...extra, ...g }); };
       // 裙子配薄上衣时把下摆塞进裙腰；毛衣、卫衣放在外面
       const tucked = skirted && ['tee', 'tank', 'long', 'sailor'].includes(P.top);
       put(P.top, 'top', { pattern: 'top' }, tucked ? tuck : skirted ? loosen : null);
       put(P.bottom, 'bottom', { pattern: 'bottom' });
       if (P.socks !== 'none') put(P.socks, 'socks');
-      put(P.shoes, 'shoes');
-      if (P.outer !== 'none') put(P.outer, 'outer', {}, skirted && P.outer === 'jacket' ? loosen : null);
+      put(P.shoes === 'boots' && ['pants', 'wide'].includes(P.bottom) ? 'bootsIn' : P.shoes, 'shoes');
+      if (P.outer !== 'none') put(P.outer, 'outer', {}, !skirted ? null : P.outer === 'jacket' ? loosen : P.outer === 'apron' ? widen : null);
       for (const a of ['choker', 'scarf', 'backpack']) if (look.acc.includes(a)) put(a, 'acc');
       return out;
     },
