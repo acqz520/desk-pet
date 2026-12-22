@@ -14,7 +14,7 @@
   const canvas = document.getElementById('stage');
   const bubble = document.getElementById('bubble');
   const is3d = /\.vrm$/i.test(modelUrl);
-  let app, model, avatar;
+  let app, model, avatar, dancer;
   if (is3d) await setup3d(); else await setup2d();
 
   // ---- 3D 角色 ----
@@ -49,6 +49,7 @@
     const loop = (now) => {
       requestAnimationFrame(loop);
       if (now - last < 1000 / 30 - 2) return; // 常驻程序，限 30 帧省电
+      if (dancer) dancer.tick();
       avatar.update((now - last) / 1000);
       keepInFrame(Math.min(0.1, (now - last) / 1000));
       last = now;
@@ -126,7 +127,7 @@
       if (!down.dragging && Math.hypot(e.screenX - down.x, e.screenY - down.y) > 4) {
         down.dragging = true;
         if (pet) pet.dragStart();
-        if (is3d && !faceParams) avatar.hold(true);
+        if (is3d && !faceParams && dancer?.state !== 'dancing') avatar.hold(true);
       }
       return;
     }
@@ -168,7 +169,7 @@
       model.motion('TapBody', undefined, PIXI.live2d.MotionPriority.FORCE);
       return;
     }
-    if (faceParams) { say(pick(LINES)); return; } // 面捕时动作由你来做
+    if (faceParams || dancer?.state === 'dancing') { say(pick(LINES)); return; } // 面捕时动作由你来做
     if (avatar.acting === 'pout') return; // 正生气呢
     const now = performance.now(); taps = [...taps.filter((t) => now - t < 3000), now];
     if (taps.length >= 6) { taps = []; avatar.play('pout'); say(pick(POUT_LINES)); return; } // 三秒内连戳六下
@@ -248,11 +249,22 @@
     if (pet) pet.trackingState(false);
   }
 
+  // ---- 照着跳舞（只有 3D 角色能跳） ----
+  if (is3d) {
+    const { createDancer } = await import('./dance.mjs');
+    dancer = createDancer({ avatar, say, onState: (s) => { if (pet) pet.danceState(s); } });
+    if (pet) pet.onDanceCmd(({ type, secs, url }) => {
+      if (type === 'stop') { dancer.stop(); return; }
+      if (tracker || starting) stopTracking(); // 摄像头和身体只能给一边用
+      if (type === 'record') dancer.record(secs); else if (type === 'file') dancer.file(url); else if (type === 'play') dancer.play();
+    });
+  }
+
   if (pet) {
     pet.onTrackingCmd(async (cmd) => {
       if (cmd === 'camera' || cmd === 'demo') {
         if (tracker) stopTracking();
-        else await startTracking({ source: cmd }).catch(() => {});
+        else { if (dancer) dancer.stop(); await startTracking({ source: cmd }).catch(() => {}); }
       } else if (cmd === 'stop') {
         const was = tracker || starting;
         stopTracking();
@@ -269,6 +281,7 @@
     startTracking: { value: startTracking },
     stopTracking: { value: stopTracking },
     tracker: { get: () => tracker },
+    dancer: { get: () => dancer },
     demo: { get: () => demo },
     faceParams: { get: () => faceParams },
   });

@@ -59,7 +59,7 @@ function getLandmarker() {
 }
 
 // 用 720p：多数摄像头的 640×480 是把左右两边裁掉的，手一张开就出画面；站远跳舞时手和脸也更清楚
-async function openCamera() {
+export async function openCamera() {
   const stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 }, facingMode: 'user' }, audio: false });
   const video = document.createElement('video');
   video.muted = true;

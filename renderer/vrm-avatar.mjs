@@ -193,6 +193,21 @@ export async function createVrmAvatar({ canvas, url, width, height, pixelRatio =
 
   const seenAt = {}, held = {}; // 每根骨骼上次看见是什么时候、什么角度
   const move = { x: 0, lift: 0 }; // 左右走动、跳起
+  let dance = null; // 照着整段算好的舞跳：{ solver, data, sample, roam }
+  const grip = {}, pin = { left: null, right: null }, slide = { x: 0, z: 0 }; // 每根骨头跟得多紧；踩实的脚钉在哪；为了不打滑整个人挪了多少
+  /** 踩实的脚钉在原地：真人和角色腿长比例不同，只照搬关节角度脚会在地上滑 */
+  function plantFeet(dt, planted) {
+    const v = new THREE.Vector3(), want = []; vrm.scene.updateMatrixWorld(true);
+    for (const s of ['left', 'right']) {
+      if (!planted[s] || !node[s + 'Foot']) { pin[s] = null; continue; }
+      const p = node[s + 'Foot'].getWorldPosition(v); if (!pin[s]) pin[s] = { x: p.x + slide.x, z: p.z + slide.z };
+      pin[s].x += (p.x - pin[s].x) * dt * 0.6; pin[s].z += (p.z - pin[s].z) * dt * 0.6; // 慢慢松回画面里的真实位置，不越挪越远
+      want.push([pin[s].x - p.x, pin[s].z - p.z]);
+    }
+    const to = want.length ? [0, 1].map((k) => clamp(want.reduce((q, w) => q + w[k], 0) / want.length, -0.3 * size, 0.3 * size)) : [slide.x * Math.exp(-dt * 2), slide.z * Math.exp(-dt * 2)];
+    const k = 1 - Math.exp(-dt * 30); slide.x += (to[0] - slide.x) * k; slide.z += (to[1] - slide.z) * k;
+    node.hips.position.x += slide.x; node.hips.position.z += slide.z;
+  }
   function trackedPose(dt, p, bones) {
     const target = idlePose(); swing.a = swing.v = 0; vrm.scene.rotation.z = 0; vrm.scene.position.set(0, 0, 0);
     // 看得见的部位用识别结果，看不见的留在待机姿势
@@ -204,6 +219,11 @@ export async function createVrmAvatar({ canvas, url, width, height, pixelRatio =
     if (p) head = euler(-rad(p.ParamAngleY), rad(p.ParamAngleX), -rad(p.ParamAngleZ));
     else if (bones.headFallback) head = new THREE.Quaternion(...bones.headFallback);
     else head = euler(rad(focus.y * 14), rad(focus.x * 28), 0);
+    if (p && dance) { // 跟视频跳时脸的角度是相对镜头的，换成相对胸口的；脖子最多转 80 度
+      const q = IDENT.clone(); for (const n of ['hips', 'spine', 'chest']) if (bones[n]) q.multiply(target[n]);
+      head = q.invert().multiply(head); const a = 2 * Math.acos(Math.min(1, Math.abs(head.w))); if (a > rad(80)) head = IDENT.clone().slerp(head, rad(80) / a);
+      if (bones.headFallback) head.slerp(new THREE.Quaternion(...bones.headFallback), clamp((Math.abs(p.ParamAngleX) - 18) / 10, 0, 1)); // 脸的角度到 30 度就封顶，再侧就看耳朵和鼻子
+    }
     target.neck = IDENT.clone().slerp(head, 0.4);
     target.head = IDENT.clone().slerp(head, 0.6);
 
@@ -212,7 +232,8 @@ export async function createVrmAvatar({ canvas, url, width, height, pixelRatio =
       const c = current[name] || (current[name] = t.clone());
       // 识别结果已经去过抖，这里跟紧，跳舞才不拖；看不见了、回待机时慢慢放下
       const k = held[name] ? 16 + 24 * Math.min(1, c.angleTo(t) / 0.5) : name === 'neck' || name === 'head' ? 14 + 16 * Math.min(1, c.angleTo(t) / 0.5) : 5;
-      c.slerp(t, 1 - Math.exp(-dt * k));
+      if (dance && bones[name]) { grip[name] = Math.min(1, (grip[name] ?? 1) + dt / 0.25); c.slerp(t, grip[name] >= 1 ? 1 : 1 - Math.exp(-dt * (8 + 50 * grip[name]))); } // 已经前后对照着去过抖，直接照做；刚重新看见的四分之一秒里跟上去
+      else { grip[name] = 0; c.slerp(t, 1 - Math.exp(-dt * k)); }
       n.quaternion.copy(c);
     }
     // 脚踩地：蹲下、抬腿时把胯放到让最低的那只脚正好着地的高度
@@ -221,10 +242,12 @@ export async function createVrmAvatar({ canvas, url, width, height, pixelRatio =
     const v = new THREE.Vector3();
     const drop = Math.min(...feet.map((f) => node[f].getWorldPosition(v).y - rest[f][1]));
     const root = tracking.root, near = 1 - Math.exp(-dt * 22);
-    move.x += (clamp(root ? (mirror ? -root.x : root.x) : 0, -0.32, 0.32) - move.x) * (root ? near : 1 - Math.exp(-dt * 3));
-    move.lift += ((root ? root.lift : 0) - move.lift) * near;
+    const flip = dance ? dance.data.mirror : mirror, far = dance ? dance.roam : 0.32;
+    move.x += (clamp(root ? (flip ? -root.x : root.x) : 0, -far, far) - move.x) * (root ? (dance ? 1 : near) : 1 - Math.exp(-dt * 3));
+    move.lift += ((root ? root.lift : 0) - move.lift) * (dance ? 1 : near);
     if (Number.isFinite(drop)) node.hips.position.y = hipsRestY - drop + move.lift * size;
     node.hips.position.x += move.x * size;
+    if (dance && root) plantFeet(dt, flip ? { left: root.planted.right, right: root.planted.left } : root.planted);
   }
 
   // ---- 镜头 ----
@@ -269,6 +292,17 @@ export async function createVrmAvatar({ canvas, url, width, height, pixelRatio =
     /** frame：{ params, pose:{lm,world}, hands:{left,right}, calibrating }，null = 交还给待机动作 */
     setTracking(frame) { tracking = frame ? { params: frame.params, bones: solver.solve(frame), root: frame.root } : null; return tracking; },
     recalibrate() { solver.recalibrate(); },
+    /** 照着一段舞跳。data：DanceClean.cleanDance 的结果；roam：最多离中间多远（米）。之后每帧先调 danceAt(秒)，再 update */
+    startDance(data, { roam = 0.32 } = {}) {
+      dance = { data, roam, solver: self.BodySolver.createBodySolver({ mirror: data.mirror, rest: { ...self.BodySolver.defaultRest(), ...rest }, dead: { yaw: 0, pitch: 0, roll: 0 }, visible: 0.2, lean: data.lean }) };
+      pin.left = pin.right = null; slide.x = slide.z = 0;
+    },
+    /** 摆成第 t 秒的样子；跳完了返回 false */
+    danceAt(t) {
+      if (!dance || t > (dance.data.frames.length - 1) / dance.data.fps) return false;
+      const f = self.DanceClean.sampleDance(dance.data, t); tracking = f && { params: f.params, bones: dance.solver.solve(f), root: f.root }; return true;
+    },
+    stopDance() { dance = tracking = null; },
     /** 正在被面捕驱动 */
     get tracked() { return !!tracking; },
     /** 眼神跟随：-1..1，x 正 = 屏幕右，y 正 = 屏幕下 */

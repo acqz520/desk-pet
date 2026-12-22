@@ -1,5 +1,5 @@
 // 桌宠主进程：透明置顶窗口、拖动、缩放、全局鼠标坐标、托盘菜单。
-const { app, BrowserWindow, ipcMain, screen, Tray, Menu, nativeImage, protocol, net, session, systemPreferences } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, Tray, Menu, nativeImage, protocol, net, session, systemPreferences, dialog } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const { pathToFileURL } = require('node:url');
@@ -45,6 +45,8 @@ let tray;
 let cursorTimer;
 let drag = null; // { offsetX, offsetY }
 let tracking = false; // 面捕是否开着，由渲染层回报
+let dance = 'idle'; // 跳舞到哪一步，由渲染层回报：idle 没学过 | ready 学过一段 | busy 正在录或学 | dancing
+let danceFile = null; // 这次选的视频，只有它能从项目外面读
 
 // 用户设置（目前只有缩放），存在 userData/settings.json，重启后保留。
 const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
@@ -107,6 +109,7 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       backgroundThrottling: false,
+      autoplayPolicy: 'no-user-gesture-required', // 跳舞时放视频里的音乐
     },
   });
   win.setAlwaysOnTop(true, 'floating');
@@ -140,6 +143,7 @@ function setPetVisible(visible) {
     win.hide();
     // 藏起来时顺手关掉面捕，免得摄像头还亮着
     sendTracking('stop'); // 正在启动、还没回报的也要停
+    sendDance({ type: 'stop' });
   }
   settings.visible = visible;
   saveSettings();
@@ -153,6 +157,10 @@ global.__deskPet = {
   setCharacter,
   setChibi,
   openStudio,
+  danceWith,
+  recordDance,
+  sendDance,
+  get dance() { return dance; },
   state: () => ({ model: settings.model, chibi: settings.chibi, characters: trayMenu && trayMenu.items.find((i) => i.label === '角色').submenu.items.map((i) => [i.label, i.checked]), visible: !!(win && win.isVisible()), title: tray && tray.getTitle(), menu: trayMenu && trayMenu.items[0].label, saved: settings.visible }),
 };
 
@@ -180,7 +188,7 @@ function setCharacter(id, { reload = false } = {}) {
   if ((settings.model === id && !reload) || !win) return;
   settings.model = id;
   saveSettings();
-  tracking = false; // 重新加载页面，面捕随之停掉
+  tracking = false; dance = 'idle'; // 重新加载页面，面捕、跳舞随之停掉
   win.loadURL(petUrl());
   buildTrayMenu();
 }
@@ -249,6 +257,14 @@ function buildTrayMenu() {
     { label: '演示面捕（用示例人像，不开摄像头）', enabled: !tracking, click: () => sendTracking('demo') },
     { label: '重新校准', enabled: tracking, click: () => sendTracking('recalibrate') },
     { type: 'separator' },
+    ...(dance === 'busy' || dance === 'dancing'
+      ? [{ label: dance === 'busy' ? '不学了' : '别跳了', click: () => sendDance({ type: 'stop' }) }]
+      : [
+        { label: '学我跳舞（摄像头录一段，全身入镜）', enabled: canDance(), submenu: [10, 20, 30, 60].map((secs) => ({ label: `录 ${secs} 秒`, click: () => recordDance(secs) })) },
+        { label: '照着视频跳…', enabled: canDance(), click: pickDance },
+        { label: '再跳一遍', enabled: canDance() && dance === 'ready', click: () => sendDance({ type: 'play' }) },
+      ]),
+    { type: 'separator' },
     { label: '始终置顶', type: 'checkbox', checked: win ? win.isAlwaysOnTop() : true, click: (item) => win.setAlwaysOnTop(item.checked, 'floating') },
     { label: '打开调试工具', click: () => win.webContents.openDevTools({ mode: 'detach' }) },
     { type: 'separator' },
@@ -271,26 +287,44 @@ function sendTracking(cmd) {
   if (win) win.webContents.send('tracking-cmd', cmd);
 }
 
+const canDance = () => /\.vrm$/i.test(modelPath()); // 2D 角色没有腿和手指的骨骼
+function sendDance(cmd) {
+  if (!win) return;
+  if (cmd.type !== 'stop' && !win.isVisible()) setPetVisible(true); // 藏着的时候点了跳舞，先出来
+  win.webContents.send('dance-cmd', cmd);
+}
+async function recordDance(secs) { if (await cameraAllowed()) sendDance({ type: 'record', secs }); }
+async function pickDance() {
+  app.focus({ steal: true });
+  const { filePaths } = await dialog.showOpenDialog({ title: '选一段跳舞的视频（全身入镜效果最好）', properties: ['openFile'], filters: [{ name: '视频', extensions: ['mp4', 'mov', 'm4v', 'webm', 'mkv'] }] });
+  if (filePaths[0]) danceWith(filePaths[0]);
+}
+function danceWith(file) { danceFile = file; sendDance({ type: 'file', url: `pet://app/__dance?t=${Date.now()}` }); }
+
 async function startCameraTracking() {
+  if (await cameraAllowed()) sendTracking('camera');
+}
+async function cameraAllowed() {
   // macOS 要先拿到系统级摄像头授权，否则 getUserMedia 直接失败。
   if (process.platform === 'darwin' && systemPreferences.getMediaAccessStatus('camera') !== 'granted') {
     const ok = await systemPreferences.askForMediaAccess('camera');
     if (!ok) {
       console.log('[main] 摄像头授权被拒绝：到 系统设置 → 隐私与安全性 → 摄像头 里打开');
-      return;
+      return false;
     }
   }
-  sendTracking('camera');
+  return true;
 }
 
+ipcMain.on('dance-state', (_e, s) => { dance = String(s); buildTrayMenu(); });
 ipcMain.on('tracking-state', (_e, on) => { tracking = !!on; buildTrayMenu(); });
 ipcMain.on('scale-by', (_e, factor) => setScale(settings.scale * factor));
 
 app.whenReady().then(() => {
   protocol.handle('pet', async (req) => {
     const { pathname } = new URL(req.url);
-    const file = path.normalize(path.join(ROOT, decodeURIComponent(pathname)));
-    if (!file.startsWith(ROOT)) return new Response('forbidden', { status: 403 });
+    const file = pathname === '/__dance' ? danceFile : path.normalize(path.join(ROOT, decodeURIComponent(pathname)));
+    if (!file || (file !== danceFile && !file.startsWith(ROOT))) return new Response('forbidden', { status: 403 });
     const res = await net.fetch(pathToFileURL(file).toString());
     // 不让页面缓存：开着桌宠改了代码，切角色重载时要能看到新的
     return new Response(res.body, { status: res.status, headers: { ...Object.fromEntries(res.headers), 'cache-control': 'no-store' } });

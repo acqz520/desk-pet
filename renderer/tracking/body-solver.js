@@ -86,11 +86,13 @@
     return r;
   }
 
-  function createBodySolver({ mirror = true, rest = defaultRest() } = {}) {
+  /** dead：躯干转多少度以内当没动；visible：可信度多少算看得见；lean：人站直时算出来前倾几度（实时面捕靠校准得到，跟视频跳舞时整段量好传进来） */
+  function createBodySolver({ mirror = true, rest = defaultRest(), dead = DEAD, visible = VISIBLE, lean = 0 } = {}) {
     const R = (a, b) => norm(sub(rest[b], rest[a]));
     // 胸和胯各记各的零点：坐斜的时候两者歪的角度不一样
     const ZERO = { yaw: 0, pitch: 0, roll: 0 };
-    const base = { chest: ZERO, hips: ZERO };
+    const UPRIGHT = { ...ZERO, pitch: lean };
+    const base = { chest: UPRIGHT, hips: UPRIGHT };
     const samples = { chest: [], hips: [] };
     function calibrate(part, v) {
       const list = samples[part];
@@ -176,7 +178,7 @@
       const handsOnly = () => { for (const side of ['left', 'right']) { byHand[side] = !!reach[personSide(side)]; if (byHand[side]) armByHand(side, ID); } return out; };
       if (!pose || !pose.world || !pose.lm) return handsOnly();
       const W = pose.world.map(P);
-      const seen = (i) => (pose.lm[i].visibility ?? 1) >= VISIBLE;
+      const seen = (i) => (pose.lm[i].visibility ?? 1) >= visible;
       const inFrame = (i) => pose.lm[i].y < 1.03 && pose.lm[i].y > -0.03 && pose.lm[i].x > -0.03 && pose.lm[i].x < 1.03;
       // 被拍者某侧的点号：左侧是奇数，右侧 +1
       const idx = (side, n) => n + (personSide(side) === 'left' ? 0 : 1);
@@ -193,7 +195,7 @@
       if (!hipsOk) raw.pitch = 0;
       const rawHips = hipsOk ? toYPR(orient(sub(at('left', 23), at('right', 23)))) : null;
       if (calibrating) { calibrate('chest', raw); if (rawHips) calibrate('hips', rawHips); }
-      const dz = (v, b) => fromYPR({ yaw: past(v.yaw - b.yaw, DEAD.yaw), pitch: clamp(past(v.pitch - b.pitch, DEAD.pitch), -30, 80), roll: past(v.roll - b.roll, DEAD.roll) });
+      const dz = (v, b) => fromYPR({ yaw: past(v.yaw - b.yaw, dead.yaw), pitch: clamp(past(v.pitch - b.pitch, dead.pitch), -30, 80), roll: past(v.roll - b.roll, dead.roll) });
       const chestW = dz(raw, base.chest);
       const legsOk = { left: hipsOk && ok('left', 25, 27), right: hipsOk && ok('right', 25, 27) };
       // 腿看得见才转胯；坐在桌前时只扭上半身
@@ -239,7 +241,7 @@
       }
       return out;
     }
-    return { solve, get baseline() { return base; }, recalibrate() { byHand.left = byHand.right = false; for (const k of ['chest', 'hips']) { samples[k].length = 0; base[k] = ZERO; } } };
+    return { solve, get baseline() { return base; }, recalibrate() { byHand.left = byHand.right = false; for (const k of ['chest', 'hips']) { samples[k].length = 0; base[k] = UPRIGHT; } } };
   }
 
   // 视角：画面高度 1 对应的焦距。笔记本摄像头竖直视角多在 43°–50°

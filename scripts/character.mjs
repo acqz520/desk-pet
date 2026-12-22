@@ -3,6 +3,7 @@
 //   npm run character -- check <模型名>                          3D：真实照片核对 + 外观表情拼图
 //   npm run character -- looks [face,body,…]                  捏脸：每个滑杆两头、表情、衣服、姿势、小动作、随机结果的拼图；可以只拍其中几张
 //   npm run character -- record <模型名>                         录演示视频 + 抽帧拼图
+//   npm run character -- dance <视频> [模型名] [--mirror]          3D：照着视频跳，左边原视频右边角色，出一段对比视频
 //   npm run character -- compare <角色[=标题]…> [--video]         3D：和默认女孩并排拍全身、脸两张图，给人挑；加 --video 再录一段动作
 // 模型名 = models/vrm/<模型名>.vrm 或 models/<模型名>/<模型名>.model3.json；compare 还认 demo/out/trial/ 里试拍的和 .vrm 路径。产物都在 demo/out/。
 import fs from 'node:fs';
@@ -137,12 +138,12 @@ async function looks() {
 }
 
 /** 把 demo/out/frames 里的帧合成视频，再抽几帧拼成一张图：每格宽 w，cols × rows 格 */
-function encode(total, name, t0, [w, cols, rows] = [640, 4, 4]) {
+function encode(total, name, t0, [w, cols, rows] = [640, 4, 4], sound = null) {
   const frames = fs.readdirSync(path.join(OUT, 'frames')).filter((f) => f.endsWith('.jpg')).length;
   ok(frames === total, `${frames}/${total} 帧`);
   const mp4 = path.join(OUT, `${name}.mp4`), sheet = path.join(OUT, `${name}-frames.jpg`);
   const ff = (...a) => spawnSync('ffmpeg', ['-loglevel', 'error', '-y', ...a], { stdio: 'inherit' }).status === 0;
-  ok(ff('-framerate', '30', '-i', path.join(OUT, 'frames/%05d.jpg'), '-c:v', 'libx264', '-preset', 'fast', '-pix_fmt', 'yuv420p', '-crf', '20', '-movflags', '+faststart', mp4), `视频 demo/out/${name}.mp4（${(total / 30).toFixed(1)} 秒，用时 ${Math.round((Date.now() - t0) / 1000)} 秒）`);
+  ok(ff('-framerate', '30', '-i', path.join(OUT, 'frames/%05d.jpg'), ...(sound ? ['-i', sound, '-map', '0:v', '-map', '1:a?', '-c:a', 'aac', '-shortest'] : []), '-c:v', 'libx264', '-preset', 'fast', '-pix_fmt', 'yuv420p', '-crf', '20', '-movflags', '+faststart', mp4), `视频 demo/out/${name}.mp4（${(total / 30).toFixed(1)} 秒，用时 ${Math.round((Date.now() - t0) / 1000)} 秒）`);
   ok(ff('-i', mp4, '-vf', `fps=${cols * rows}/${(total / 30).toFixed(2)},scale=${w}:-1,tile=${cols}x${rows}`, '-frames:v', '1', sheet), `看图确认：demo/out/${name}-frames.jpg`);
 }
 
@@ -150,6 +151,19 @@ async function record(name) {
   const t0 = Date.now();
   const rec = await withServer((base) => page(`${base}/demo/index.html?record=1&model=${encodeURIComponent(name)}`, 'window.__rec && window.__rec.finished && window.__rec', 600));
   encode(rec.total, name, t0);
+}
+
+async function dance(args) {
+  const [src, name = 'Pixiv', ...more] = args.filter((a) => a !== '--mirror'), t0 = Date.now(), bad0 = args.filter((a) => a.startsWith('--') && a !== '--mirror')[0];
+  if (bad0 || more.length) { ok(false, `看不懂 ${bad0 || more[0]}：用法是 dance <视频> [模型名] [--mirror]`); return; }
+  if (!fs.existsSync(src)) { ok(false, `找不到视频 ${src}`); return; }
+  if (!fs.existsSync(vrmOf(name))) { ok(false, `没有 models/vrm/${name}.vrm，跳舞只支持 3D 角色`); return; }
+  fs.mkdirSync(OUT, { recursive: true }); const copy = path.join(OUT, `dance-src${path.extname(src).toLowerCase()}`); fs.copyFileSync(src, copy); // 本地服务器只读得到项目里的文件
+  try {
+    const r = await withServer((base) => page(`${base}/demo/tools/dance.html?src=/demo/out/${path.basename(copy)}&model=${encodeURIComponent(name)}${args.includes('--mirror') ? '&mirror=1' : ''}`, 'window.report', 1800));
+    ok(r.认到人 > 0.5 * r.total, `${r.total} 帧里认到人 ${r.认到人}、脸 ${r.认到脸}、手 ${r.认到手}`); warn(r.认到人 > 0.9 * r.total, '有一段没认到人，角色那时会站着不动：看看人是不是出了画面');
+    encode(r.total, `跳舞-${path.basename(src, path.extname(src))}-${name}`, t0, [1200, 2, 6], copy);
+  } finally { fs.rmSync(copy, { force: true }); }
 }
 
 async function compare(args) {
@@ -167,6 +181,7 @@ if (cmd === 'inspect' && arg) { if (/\.model3\.json$/.test(arg)) inspectLive2d(a
 else if (cmd === 'check' && arg) await check(arg);
 else if (cmd === 'looks') await looks();
 else if (cmd === 'record' && arg) await record(arg);
+else if (cmd === 'dance' && arg) await dance(process.argv.slice(3));
 else if (cmd === 'compare' && arg) await compare(process.argv.slice(3));
-else { console.log(fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(0, 7).map((l) => l.replace(/^\/\/ ?/, '')).join('\n')); process.exit(2); }
+else { console.log(fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(0, 8).map((l) => l.replace(/^\/\/ ?/, '')).join('\n')); process.exit(2); }
 process.exit(bad ? 1 : 0);

@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="UTF-8"><title>照着视频跳</title>
+<script type="importmap">{"imports":{"three":"../../node_modules/three/build/three.module.min.js","three/addons/":"../../node_modules/three/examples/jsm/","@pixiv/three-vrm":"../../node_modules/@pixiv/three-vrm/lib/three-vrm.module.min.js"}}</script>
+<script src="../../renderer/tracking/face-mapping.js"></script><script src="../../renderer/tracking/body-solver.js"></script><script src="../../renderer/tracking/dance-clean.js"></script>
+<script src="../face-rig.js"></script><script src="../body-rig.js"></script></head>
+<body>
+<script type="module">
+// 左边原视频、右边角色照着跳，逐帧存到 demo/out/frames。走的是桌宠「照着视频跳」同一套代码。命令行入口：npm run character -- dance <视频> [模型名]
+// ?src=<视频网址>&model=<模型名>[&mirror=1][&secs=20]
+// ?moves=波浪手,原地转圈   不用视频：让一个角色按 dance-moves.mjs 跳，每段骨头朝哪有标准答案，量跟舞偏多少度、脚滑多少。&save=0 只量不存图
+import { createVrmAvatar } from '../../renderer/vrm-avatar.mjs';
+import { freshLook } from '../../renderer/look.mjs';
+import { scanDance, videoSource } from '../../renderer/tracking/dance-scan.mjs';
+import { MOVES, SEG } from './dance-moves.mjs';
+const Q = new URLSearchParams(location.search), model = Q.get('model') || 'Pixiv', FPS = 30, H = 720, save = Q.get('save') !== '0', J = [['UpperArm', 'LowerArm', '上臂'], ['LowerArm', 'Hand', '前臂'], ['UpperLeg', 'LowerLeg', '大腿'], ['LowerLeg', 'Foot', '小腿']];
+let seed = 11; Math.random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+const load = async (name, w, mirror) => { const a = await createVrmAvatar({ canvas: document.createElement('canvas'), url: `../../models/vrm/${name}.vrm`, width: w, height: H, pixelRatio: 1, mirror }); a.setView({ x: 0, y: 0.98 * a.size, h: 2.36 * a.size }); return a; };
+const bonesOf = (a) => Object.fromEntries(J.flatMap(([p, q]) => [p, q]).flatMap((n) => ['left' + n, 'right' + n]).concat('head').map((n) => [n, a.bonePosition(n)]));
+
+async function moveSource(names) { // 领舞：真人用不同比例的身体，这里也用另一个角色
+  const W = 1280, lead = await load(Q.get('lead') || 'Pixiv', W, false), bf = await (await fetch('../base-face.json')).json(), human = BodyRig.createBodyRig(FaceRig.createRig(bf.landmarks, bf.width, bf.height)), c = document.createElement('canvas'), g = c.getContext('2d'), truth = []; c.width = W; c.height = H;
+  const step = (t) => {
+    const k = Math.min(names.length - 1, Math.floor(t / SEG)), m = MOVES[names[k]]((t - k * SEG) / 0.5), r = human.pose(m);
+    lead.setTracking({ params: null, pose: { lm: r.wide.pose, world: r.world }, hands: r.hands, root: { x: m.x || 0, lift: m.lift || 0 } }); lead.vrm.scene.rotation.y = 0; lead.update(1 / FPS); lead.vrm.scene.rotation.y = ((m.spin || 0) * Math.PI) / 180; lead.vrm.scene.updateMatrixWorld(true); lead.render();
+    g.fillStyle = '#8d8478'; g.fillRect(0, 0, W, H); g.fillStyle = '#6e5b48'; g.fillRect(0, H * 0.8, W, H * 0.2); g.drawImage(lead.renderer.domElement, 0, 0); return names[k];
+  };
+  for (let i = 0; i < 20; i++) step(0);
+  const shots = []; return { width: W, height: H, duration: names.length * SEG, truth, async frameAt(t) { const n = step(t); truth.push({ n, j: bonesOf(lead) }); if (save) shots.push(await createImageBitmap(c, { resizeWidth: 640, resizeHeight: 360 })); return c; }, still: (i) => shots[i] };
+}
+const mirror = Q.has('mirror'), src = Q.has('moves') ? await moveSource(Q.get('moves').split(',')) : await videoSource(Q.get('src'));
+if (Q.has('secs')) src.duration = Math.min(src.duration, +Q.get('secs'));
+const t0 = performance.now(), raw = await scanDance(src, { fps: FPS, mirror, onProgress: (p) => { window.progress = p; } }); if (!raw) throw new Error('没看完');
+if (Q.has('dump')) await fetch('/__save?path=demo/out/dance-raw.json', { method: 'POST', body: JSON.stringify(raw, (k, v) => (typeof v === 'number' ? +v.toFixed(4) : v)) }); // 调纠错时在 Node 里反复跑
+const scanned = performance.now(), dance = self.DanceClean.cleanDance(raw), cleaned = performance.now();
+
+const L = Math.min(1280, Math.round((H * src.width) / src.height / 2) * 2), R = 640, a = await load(model, R, mirror); if (a.customizable) { a.setLook(freshLook()); }
+{ const v = a.fitView(); a.setView({ x: 0, y: v.y + 0.12 * a.size, h: v.h + 0.3 * a.size }); }
+const c = document.createElement('canvas'), g = c.getContext('2d'); c.width = L + R; c.height = H; g.imageSmoothingQuality = 'high';
+a.startDance(dance, { roam: 0.5 }); a.danceAt(0); for (let i = 0; i < 30; i++) a.update(1 / FPS); // 从第一帧的姿势开始，不从待机甩过去
+if (save) await fetch('/__frames/reset', { method: 'POST' });
+const busy = new Set(), rows = {}, D = (p, q) => { const v = q.map((x, i) => x - p[i]), l = Math.hypot(...v); return v.map((x) => x / l); }, ang = (p, q) => Math.acos(Math.max(-1, Math.min(1, p[0] * q[0] + p[1] * q[1] + p[2] * q[2]))) * 57.3, avg = (v) => v.reduce((x, y) => x + y, 0) / (v.length || 1), r1 = (v) => +v.toFixed(1);
+let slip = [], last = null;
+for (let i = 0; i < dance.frames.length; i++) {
+  a.danceAt(i / FPS); a.update(1 / FPS); const at = bonesOf(a), f = dance.frames[i], flip = (s) => (mirror ? (s === 'left' ? 'right' : 'left') : s);
+  if (last && f) for (const s of ['left', 'right']) if (f.root.planted[flip(s)] && last.f?.root.planted[flip(s)]) slip.push(Math.hypot(at[s + 'Foot'][0] - last.at[s + 'Foot'][0], at[s + 'Foot'][2] - last.at[s + 'Foot'][2]) * FPS * 100); last = { f, at };
+  if (src.truth) { const T = src.truth[i], o = (rows[T.n] ||= {}); for (const [p, q, n] of J) for (const s of ['left', 'right']) (o[n] ||= []).push(ang(D(T.j[s + p], T.j[s + q]), D(at[s + p], at[s + q]))); (o.肩线 ||= []).push(ang(D(T.j.rightUpperArm, T.j.leftUpperArm), D(at.rightUpperArm, at.leftUpperArm))); }
+  if (!save) continue;
+  a.render(); const pic = src.still ? src.still(i) : await src.frameAt(i / FPS);
+  g.save(); if (mirror) { g.translate(L, 0); g.scale(-1, 1); } g.drawImage(pic, 0, 0, L, H); g.restore(); g.fillStyle = '#e4eeec'; g.fillRect(L, 0, R, H); g.drawImage(a.renderer.domElement, L, 0);
+  const p = new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.92)).then((b) => fetch(`/__frame?i=${i}`, { method: 'POST', body: b })).then(() => busy.delete(p)); busy.add(p); if (busy.size > 6) await Promise.race(busy);
+}
+await Promise.all(busy);
+const errs = Object.fromEntries(Object.entries(rows).map(([n, o]) => [n, { 平均: r1(avg(Object.values(o).flat())), ...Object.fromEntries(Object.entries(o).map(([k, v]) => [k, r1(avg(v))])) }])), n = dance.frames.length;
+window.report = { total: n, 认到人: raw.frames.filter((f) => f.lm).length, 认到脸: raw.frames.filter((f) => f.params).length, 认到手: raw.frames.filter((f) => f.hands.left || f.hands.right).length, 识别每帧毫秒: Math.round((scanned - t0) / n), 纠错毫秒: Math.round(cleaned - scanned), 踩实的脚每秒滑几厘米: r1(avg(slip)), 前倾: r1(dance.lean), ...(src.truth && { 误差: errs }) };
+</script></body></html>
