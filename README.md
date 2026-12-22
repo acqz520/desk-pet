@@ -66,11 +66,19 @@ macOS 菜单栏会出现 🐾：**单击直接显示 / 隐藏桌宠**（隐藏�
 
 局限：只识别一个人；跳起来、走动不会位移；双手交叠、手指被挡住时会不准；背对镜头时左右可能认反；眉毛只有「惊讶」一种表情能表现。
 
-用真实照片核对：打开 `demo/tools/photo-check.html`，把 `test/fixtures` 里的照片走一遍识别和换算，照片和角色并排存到 `demo/out/photo-check.jpg`。
+## 换角色
 
-换成自己的角色：把 `.vrm`（VRoid Studio 可以免费做、导出）放进来，`PET_MODEL=models/vrm/xxx.vrm npm start`。
+完整流程（查授权 → 体检 → 接入 → 核对 → 录视频）写在 [.claude/skills/desk-pet-character/SKILL.md](.claude/skills/desk-pet-character/SKILL.md)，踩过的坑在同目录 `PITFALLS.md`。在这个仓库里对 Claude Code 说「换成 xxx 角色」就会照着做；手动做用这几条命令：
 
-## 换模型
+```bash
+npm run character -- inspect models/vrm/MyChar.vrm   # 授权、骨骼、表情齐不齐（也支持 .model3.json）
+npm run character -- check MyChar                    # 3D：真实照片核对手脚和手指 + 表情拼图，约 10 秒
+npm run character -- record MyChar                   # 录对比演示视频，约 1 分钟，要装 ffmpeg
+```
+
+3D：`.vrm`（VRoid Studio 可以免费做、导出）放进 `models/vrm/`，重启后自动出现在状态栏「角色」菜单里。
+
+2D：
 
 任何 Cubism 3/4/5 导出的 `.model3.json` 都能用，比如 Sumus Live2D AI 导出的文件：
 
@@ -86,7 +94,7 @@ PET_MODEL=models/MyChar/MyChar.model3.json npm start
 ## 测试
 
 ```bash
-npm test   # 关键点 → 参数的单测：方向、镜像、闭眼对应哪只眼、校准
+npm test   # 关键点 → 参数、骨骼、表情的单测：方向、镜像、校准、不同模型的表情差异
 ```
 
 端到端自测（不开摄像头）：浏览器打开 `renderer/index.html`，控制台里
@@ -110,11 +118,7 @@ npm run demo   # 起本地服务器（127.0.0.1:5179）
 
 - 实时播放：打开 http://127.0.0.1:5179/demo/index.html ，点画面从头播放；默认是 3D 角色（14 个动作，含手指、抬腿、侧踢、深蹲）；`?model=Seed-san`、`?model=Mao`、`?model=Hiyori` 换角色
 - 抽帧检查：`demo/index.html?record=1&snap=3.1,18` 用和录制相同的逐帧计算，只把这几个时刻存成 `demo/out/snap-<秒>.jpg`
-- 录视频：打开 `demo/index.html?record=1`，逐帧写到 `demo/out/frames/`，录完合成：
-
-```bash
-ffmpeg -framerate 30 -i demo/out/frames/%05d.jpg -c:v libx264 -pix_fmt yuv420p -crf 20 -movflags +faststart demo/out/face-tracking-demo.mp4
-```
+- 录视频：`npm run character -- record <模型名>`
 
 说明：左边的人脸是 `demo/face-rig.js`、身体是 `demo/body-rig.js`（输出 MediaPipe Pose 同格式的 33 点和 3D 世界坐标）在底模（`demo/base-face.json`，从 MediaPipe 示例人像提取的几何坐标，不含照片）上合成的动作，不是摄像头实拍；从关键点到角色参数的换算和桌宠用的是同一份代码。底模用 `demo/tools/extract-base.html` 重新提取。
 

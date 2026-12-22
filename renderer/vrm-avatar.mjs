@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
+import { faceTargets, gaze, readFaceTraits } from './vrm-face.mjs';
 
 const FOV = 20;
 const FINGERS = ['Index', 'Middle', 'Ring', 'Little'];
@@ -42,6 +43,9 @@ export async function createVrmAvatar({ canvas, url, width, height, pixelRatio =
   }
   const full = { ...self.BodySolver.defaultRest(), ...rest };
   const solver = self.BodySolver.createBodySolver({ mirror, rest: full });
+  // 镜头数值是按 pixiv 女孩（身高 1.54 米）调的，别的角色按身高等比缩放
+  const box = new THREE.Box3().setFromObject(vrm.scene);
+  const size = (box.max.y - box.min.y) / 1.54;
   const hipsRestY = node.hips.position.y;
   const feet = ['leftFoot', 'rightFoot', 'leftToes', 'rightToes'].filter((n) => node[n]);
 
@@ -76,6 +80,9 @@ export async function createVrmAvatar({ canvas, url, width, height, pixelRatio =
 
   // ---- 每帧 ----
   const current = {};
+  const traits = readFaceTraits(vrm);
+  const NEUTRAL = { ParamMouthForm: 0, ParamMouthOpenY: 0, ParamEyeLOpen: 1, ParamEyeROpen: 1, ParamEyeBallX: 0, ParamEyeBallY: 0, ParamBrowLY: 0, ParamBrowRY: 0 };
+  const SMILE = { ...NEUTRAL, ParamMouthForm: 1, ParamEyeLOpen: 0.6, ParamEyeROpen: 0.6 };
   const face = { blinkL: 0, blinkR: 0, aa: 0, happy: 0, relaxed: 0, surprised: 0, yaw: 0, pitch: 0 };
   const expr = (name, v) => { if (vrm.expressionManager) vrm.expressionManager.setValue(name, clamp(v, 0, 1)); };
 
@@ -115,21 +122,13 @@ export async function createVrmAvatar({ canvas, url, width, height, pixelRatio =
     if (Number.isFinite(drop)) node.hips.position.y = hipsRestY - drop;
 
     // ---- 表情 ----
-    const g = { blinkL: 0, blinkR: 0, aa: 0, happy: 0, relaxed: 0, surprised: 0, yaw: focus.x * 12, pitch: -focus.y * 8 };
-    if (p) {
-      const smile = clamp(p.ParamMouthForm, 0, 1), open = p.ParamMouthOpenY;
-      // 参数里笑的时候眼睛已经压低过（给 Live2D 的笑眼用），这里还原，免得当成半闭眼
-      const eye = (v) => clamp(1 - v / (1 - 0.4 * smile), 0, 1);
-      g.blinkL = eye(p.ParamEyeLOpen); g.blinkR = eye(p.ParamEyeROpen);
-      g.happy = smile * open * 0.85; g.relaxed = smile * (1 - open);
-      g.aa = open * (1 - 0.85 * smile);
-      g.surprised = clamp((p.ParamBrowLY + p.ParamBrowRY) / 2, 0, 1) * 0.5 * (1 - smile);
-      g.yaw = p.ParamEyeBallX * 25; g.pitch = p.ParamEyeBallY * 18;
-    } else {
+    let g;
+    if (p) g = faceTargets(p, traits);
+    else {
+      g = { ...faceTargets(wave > 0 ? SMILE : NEUTRAL, traits), ...gaze(focus.x * 0.6, -focus.y * 0.6, traits) };
       nextBlink -= dt;
       if (nextBlink < 0.14) g.blinkL = g.blinkR = 1 - Math.abs(nextBlink - 0.07) / 0.07;
       if (nextBlink < 0) nextBlink = 2 + Math.random() * 3;
-      if (wave > 0) g.relaxed = 1;
     }
     for (const k of Object.keys(face)) face[k] += (g[k] - face[k]) * (1 - Math.exp(-dt * (k.startsWith('blink') ? 45 : 20)));
     expr('blinkLeft', face.blinkL); expr('blinkRight', face.blinkR);
@@ -139,7 +138,7 @@ export async function createVrmAvatar({ canvas, url, width, height, pixelRatio =
   }
 
   // ---- 镜头 ----
-  let view = { x: 0, y: 0.93, h: 2.0 }; // 头顶留出气泡的位置
+  let view = { x: 0, y: 0.93 * size, h: 2.0 * size }; // 头顶留出气泡的位置
   /** x、y：画面中心对准的位置（米），h：画面高度对应多少米。 */
   function setView(v) {
     view = { ...view, ...v };
@@ -151,7 +150,7 @@ export async function createVrmAvatar({ canvas, url, width, height, pixelRatio =
   resize(width, height); setView({});
 
   return {
-    vrm, renderer, camera, solver, node, rest, face,
+    vrm, renderer, camera, solver, node, rest, face, size,
     meta: vrm.meta,
     update, setView, resize,
     render() { renderer.render(scene, camera); },

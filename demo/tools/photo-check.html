@@ -5,7 +5,8 @@
 <script src="../face-rig.js"></script><script src="../body-rig.js"></script></head>
 <body><canvas id="c"></canvas>
 <script type="module">
-// 用 test/fixtures 里的真实照片走一遍识别 → 换算 → 3D 角色，左边照片（镜像）右边角色，拼图存到 demo/out/photo-check.jpg。
+// 用 test/fixtures 里的真实照片走一遍识别 → 换算 → 3D 角色，左边照片（镜像）右边角色，拼图存到 demo/out/<模型名>-photo.jpg；
+// 再把待机、挥手、各种表情和眼神拍一遍，存到 demo/out/<模型名>-look.jpg。命令行入口：npm run character -- check <模型名>
 // 弓步、双手照走桌宠同一条识别链路；手势照里没有身体，手指用真实识别结果，手臂用假人的举手姿势。
 import { createVrmAvatar } from '../../renderer/vrm-avatar.mjs';
 import { startFaceTracking } from '../../renderer/tracking/face-tracker.mjs';
@@ -26,7 +27,7 @@ const cell = (img) => {
 const angle = (q) => q && Math.round((self.BodySolver.math.qangle(q) * 180) / Math.PI);
 const curls = (b, s) => Object.fromEntries(['Index', 'Middle', 'Ring', 'Little'].map((f) => [f, ['Proximal', 'Intermediate', 'Distal'].reduce((n, k) => n + (angle(b[s + f + k]) || 0), 0)]));
 
-for (const [name, view] of [['pose', { y: 0.8, h: 1.9 }], ['woman_hands', { y: 1.15, h: 1.0 }]]) {
+for (const [name, view] of [['pose', { y: 0.8 * avatar.size, h: 1.9 * avatar.size }], ['woman_hands', { y: 1.15 * avatar.size, h: 1.0 * avatar.size }]]) {
   const img = await load(name);
   const src = document.createElement('canvas'); const s = 640 / Math.max(img.naturalWidth, img.naturalHeight);
   src.width = img.naturalWidth * s; src.height = img.naturalHeight * s; src.getContext('2d').drawImage(img, 0, 0, src.width, src.height);
@@ -53,10 +54,28 @@ for (const name of ['victory', 'pointing_up', 'fist', 'thumb_up']) {
   const out = avatar.setTracking({ params: null, pose: { lm: r.wide.pose, world: r.world }, hands: { [side]: L } });
   const cs = side === 'left' ? 'right' : 'left';
   report[name] = { label: d.handedness[0][0].categoryName, side, curl: curls(out.bones, cs) };
-  settle(); const p = avatar.bonePosition(cs + 'Hand'); avatar.setView({ x: p[0], y: p[1] + 0.05, h: 0.42 }); avatar.render(); cell(img);
+  settle(); const p = avatar.bonePosition(cs + 'Hand'); avatar.setView({ x: p[0], y: p[1] + 0.05 * avatar.size, h: 0.42 * avatar.size }); avatar.render(); cell(img);
 }
 const out = document.createElement('canvas'); out.width = W * 2 * 3; out.height = H * 2;
 cells.forEach((c, i) => out.getContext('2d').drawImage(c, (i % 3) * W * 2, Math.floor(i / 3) * H));
-const b = await new Promise((f) => out.toBlob(f, 'image/jpeg', 0.88)); await fetch('/__save?path=demo/out/photo-check.jpg', { method: 'POST', body: b });
+const b = await new Promise((f) => out.toBlob(f, 'image/jpeg', 0.88)); await fetch(`/__save?path=demo/out/${model}-photo.jpg`, { method: 'POST', body: b });
+
+// ---- 外观和表情 ----
+const P0 = { ParamAngleX: 0, ParamAngleY: 0, ParamAngleZ: 0, ParamMouthForm: 0, ParamMouthOpenY: 0, ParamEyeLOpen: 1, ParamEyeROpen: 1, ParamEyeBallX: 0, ParamEyeBallY: 0, ParamBrowLY: 0, ParamBrowRY: 0 };
+const headY = avatar.rest.head[1], z = avatar.size;
+const near = { x: 0, y: headY + 0.045 * z, h: 0.5 * z }, whole = { x: 0, y: 0.88 * z, h: 2.05 * z };
+const looks = [
+  ['待机', whole, null], ['挥手（角色左手，屏幕右）', whole, 'wave'], ['抬头 20 + 右转 25', near, { ParamAngleY: 20, ParamAngleX: 25 }],
+  ['微笑', near, { ParamMouthForm: 1, ParamEyeLOpen: 0.6, ParamEyeROpen: 0.6 }], ['张嘴', near, { ParamMouthOpenY: 1 }], ['大笑', near, { ParamMouthForm: 1, ParamMouthOpenY: 1, ParamEyeLOpen: 0.6, ParamEyeROpen: 0.6 }],
+  ['闭屏幕右侧那只眼', near, { ParamEyeLOpen: 0 }], ['眼睛看屏幕右', near, { ParamEyeBallX: 1 }], ['眼睛看上', near, { ParamEyeBallY: 1 }], ['挑眉', near, { ParamBrowLY: 1, ParamBrowRY: 1 }],
+];
+const sheet = document.createElement('canvas'); sheet.width = W * 5; sheet.height = H * 2; const sg = sheet.getContext('2d');
+sg.fillStyle = '#eef'; sg.fillRect(0, 0, sheet.width, sheet.height); sg.font = '700 22px sans-serif'; sg.fillStyle = '#c00';
+looks.forEach(([label, view, p], i) => {
+  avatar.setTracking(p && p !== 'wave' ? { params: { ...P0, ...p }, pose: null } : null); avatar.setView(view); settle();
+  if (p === 'wave') { avatar.wave(); for (let k = 0; k < 30; k++) avatar.update(1 / 30); avatar.render(); }
+  const x = (i % 5) * W, y = Math.floor(i / 5) * H; sg.drawImage(avatar.renderer.domElement, x, y, W, H); sg.fillText(label, x + 8, y + 26);
+});
+await fetch(`/__save?path=demo/out/${model}-look.jpg`, { method: 'POST', body: await new Promise((f) => sheet.toBlob(f, 'image/jpeg', 0.88)) });
 window.report = report;
 </script></body></html>

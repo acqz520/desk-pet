@@ -25,9 +25,9 @@ const pulse = (t, at, w) => Math.max(0, 1 - Math.abs(t - at) / w); // 三角脉�
 const talk = (t) => Math.abs(Math.sin(t * 9.5)) * (0.55 + 0.45 * Math.sin(t * 2.3) ** 2);
 const swing = (t, d) => Math.sin((t / d) * Math.PI * 2) * env(t, d); // 先往一边、再往另一边
 
-// ?model=：Pixiv（默认，3D）、Seed-san（3D）、Mao、Hiyori（2D）
+// ?model=名字：models/vrm/ 下有同名 .vrm 就按 3D 演示（默认 Pixiv），否则找 models/名字/名字.model3.json 按 2D 演示
 const MODEL = QS.get('model') || 'Pixiv';
-const IS3D = ['Pixiv', 'Seed-san'].includes(MODEL);
+const IS3D = (await fetch(`../models/vrm/${MODEL}.vrm`, { method: 'HEAD' })).ok;
 
 const ACTIONS_2D = [
   { name: '校准', short: '校准', cam: 'body', hint: '先保持正脸、坐正约 1 秒，把这个姿势记为零点', dur: 2.2, pose: () => ({}) },
@@ -179,6 +179,9 @@ async function stage3d() {
   const { createVrmAvatar } = await import('../renderer/vrm-avatar.mjs');
   const canvas = document.getElementById('l2d');
   const avatar = await createVrmAvatar({ canvas, url: `../models/vrm/${MODEL}.vrm`, width: L2D_W, height: L2D_H, pixelRatio: 2.4 });
+  // 镜头按身高等比缩放；特写对准头，头身比不同的角色也不会拍偏
+  for (const v of Object.values(CAM3)) for (const n of ['y', 'h']) if (v[n]) v[n] *= avatar.size;
+  CAM3.close.y += avatar.rest.head[1] - 1.355 * avatar.size;
   const cam = { ...CAM3.full };
   return {
     canvas, avatar,

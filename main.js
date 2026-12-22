@@ -18,6 +18,11 @@ const CHARACTERS = [
   ['2D Mao（手臂能举起、挥手）', 'Mao', 'models/Mao/Mao.model3.json'],
   ['2D Hiyori', 'Hiyori', 'models/Hiyori/Hiyori.model3.json'],
 ];
+// models/vrm/ 里新放的 .vrm 不用改代码，自动出现在菜单里
+for (const f of fs.existsSync(path.join(ROOT, 'models/vrm')) ? fs.readdirSync(path.join(ROOT, 'models/vrm')) : []) {
+  const id = path.basename(f, '.vrm');
+  if (f.endsWith('.vrm') && !CHARACTERS.some((c) => c[1] === id)) CHARACTERS.push([`3D ${id}`, id, `models/vrm/${f}`]);
+}
 const modelPath = () => process.env.PET_MODEL || (CHARACTERS.find((c) => c[1] === settings.model) || CHARACTERS[0])[2];
 const petUrl = () => `pet://app/renderer/index.html?model=${encodeURIComponent('pet://app/' + modelPath())}`;
 

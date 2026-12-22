@@ -53,6 +53,7 @@ http.createServer(async (req, res) => {
     const file = path.resolve(ROOT, '.' + decodeURIComponent(url.pathname));
     if (!inside(file, ROOT) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404).end('not found'); return; }
     res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store' });
+    if (req.method === 'HEAD') { res.end(); return; }
     fs.createReadStream(file).pipe(res);
   } catch (err) {
     res.writeHead(500).end(String(err));
