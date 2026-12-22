@@ -273,8 +273,8 @@ export async function createVrmAvatar({ canvas, url, width, height, pixelRatio =
     wake() { nextBlink = Math.max(nextBlink, 0.7); face.blinkL = face.blinkR = 0; },
     /** 被拎起来 / 放下 */
     hold(on) { director.hold(on); },
-    /** 拎着移动：每秒往屏幕右边移了多少米 */
-    drag(v) { swing.to = clamp(-v * 0.2, -0.24, 0.24); },
+    /** 拎着移动：每秒往屏幕右边（vx）、往下（vy）移了多少米。横着拖身子会摆，拖得越快手扇得越快 */
+    drag(v, vy = 0) { swing.to = clamp(-v * 0.2, -0.24, 0.24); director.flap(Math.hypot(v, vy)); },
     bonePosition(name) { return node[name].getWorldPosition(new THREE.Vector3()).toArray(); },
   };
 }

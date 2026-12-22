@@ -27,7 +27,7 @@ function sandbox(t) {
 test('换电脑后跑一次 setup，菜单里的每个角色都有模型文件', (t) => {
   const { setup, read } = sandbox(t), r = setup(); assert.equal(r.status, 0, r.stderr);
   const files = [...fs.readFileSync(path.join(ROOT, 'main.js'), 'utf8').matchAll(/^ {2}\['[^']+', '[^']+', '(models\/[^']+)'\],$/gm)].map((m) => m[1]);
-  assert.ok(files.length >= 6, `菜单里只找到 ${files.length} 个角色`);
+  assert.ok(files.length >= 5, `菜单里只找到 ${files.length} 个角色`);
   for (const f of files) assert.ok(read(f), `${f} 没有下载地址`);
 });
 

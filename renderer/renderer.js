@@ -87,11 +87,11 @@
     if (is3d) avatar.setFocus((x - innerWidth / 2) / 500, (y - innerHeight * 0.2) / 400);
     else model.focus(x, y);
   }
-  let lastX = null; // 拖着走时按鼠标在屏幕上的速度让她晃
-  if (pet) pet.onCursor(({ x, y, sx }) => {
+  let lastX = null, lastY = null; // 拖着走时按鼠标在屏幕上的速度让她晃、扑腾
+  if (pet) pet.onCursor(({ x, y, sx, sy }) => {
     lookAtCursor(x, y);
-    if (is3d && down && down.dragging && lastX !== null) avatar.drag(((sx - lastX) * 30 * avatar.metersPerPoint));
-    lastX = sx;
+    if (is3d && down && down.dragging && lastX !== null) avatar.drag((sx - lastX) * 30 * avatar.metersPerPoint, ((sy ?? lastY) - lastY) * 30 * avatar.metersPerPoint);
+    lastX = sx; lastY = sy ?? 0;
   });
   else window.addEventListener('mousemove', (e) => lookAtCursor(e.clientX, e.clientY));
 

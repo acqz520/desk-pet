@@ -10,7 +10,7 @@ const P = { ParamAngleX: 14, ParamAngleY: 0, ParamAngleZ: 3, ParamMouthForm: 0.6
 const c = document.createElement('canvas'); c.width = W * 4; c.height = FULL + NEAR + 60; const g = c.getContext('2d');
 g.fillStyle = '#d9e8e5'; g.fillRect(0, 0, c.width, c.height); g.fillStyle = '#20312e'; g.font = '700 30px "PingFang SC", sans-serif'; g.textAlign = 'center';
 const of = (finish, ratio) => ({ ...L, picks: { ...L.picks, finish, ratio } });
-const cells = [['平涂 · 原样比例', 'Pixiv', of('toon', 'real')], ['插画 · 动漫比例', 'Pixiv', of('soft', 'anime')], ['插画 · Q 版', 'Pixiv', of('soft', 'chibi')], ['写实（试样）', 'Real', null]];
+const cells = [['平涂 · 原样比例', 'Pixiv', of('toon', 'real')], ['插画 · 动漫比例', 'Pixiv', of('soft', 'anime')], ['插画 · Q 版', 'Pixiv', of('soft', 'chibi')]];
 for (const [i, [label, model, look]] of cells.entries()) {
   const a = await createVrmAvatar({ canvas: document.createElement('canvas'), url: `../../models/vrm/${model}.vrm`, width: W, height: FULL, pixelRatio: 1 });
   if (look) a.setLook(look);

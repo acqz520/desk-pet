@@ -16,7 +16,6 @@ const CHARACTERS = [
   ['3D 女孩（全身、手指、腿都能动）', 'Pixiv', 'models/vrm/Pixiv.vrm'],
   ['3D 街头双马尾', 'AvatarSample_B', 'models/vrm/AvatarSample_B.vrm'],
   ['3D 少年 Seed-san', 'Seed-san', 'models/vrm/Seed-san.vrm'],
-  ['写实女孩（试样）', 'Real', 'models/vrm/Real.vrm'],
   ['2D Mao（手臂能举起、挥手）', 'Mao', 'models/Mao/Mao.model3.json'],
   ['2D Hiyori', 'Hiyori', 'models/Hiyori/Hiyori.model3.json'],
 ];
@@ -58,6 +57,12 @@ function saveSettings() {
   fs.writeFileSync(settingsFile(), JSON.stringify(settings, null, 2));
 }
 const winSize = (scale = settings.scale) => ({ width: Math.round(BASE_W * scale), height: Math.round(BASE_H * scale) });
+
+// 挪窗口一律带上宽高用 setBounds：Windows 高 DPI（如 150%）下 setPosition 每调一次窗口会涨 1px，
+// 拖动时每秒挪 30 次，窗口就跟着变 30 次大小、画布重建，角色一闪一闪还越拖越大。
+function moveWindow(x, y) {
+  if (win) win.setBounds({ x: Math.round(x), y: Math.round(y), ...winSize() });
+}
 
 function defaultPosition() {
   const { workArea } = screen.getPrimaryDisplay();
@@ -115,8 +120,8 @@ function createWindow() {
     if (!win || win.isDestroyed()) return;
     const p = screen.getCursorScreenPoint();
     const b = win.getBounds();
-    if (drag) win.setPosition(p.x - drag.offsetX, p.y - drag.offsetY);
-    win.webContents.send('cursor', { x: p.x - b.x, y: p.y - b.y, sx: p.x });
+    if (drag) moveWindow(p.x - drag.offsetX, p.y - drag.offsetY);
+    win.webContents.send('cursor', { x: p.x - b.x, y: p.y - b.y, sx: p.x, sy: p.y });
   }, 33);
 
   // 渲染层日志转到终端，方便排查模型加载失败。
@@ -155,11 +160,16 @@ function updateTrayIcon() {
   if (!tray) return;
   const visible = win ? win.isVisible() : settings.visible !== false;
   if (process.platform === 'darwin') tray.setTitle(visible ? '🐾' : '💤');
+  else tray.setImage(trayIcon(visible));
   tray.setToolTip(visible ? 'desk-pet：点击隐藏，右键打开菜单' : 'desk-pet 已隐藏：点击显示，右键打开菜单');
 }
 
+// Windows / Linux 托盘不显示文字，要一张图：暖橘爪印 = 显示中，灰爪印 = 已隐藏。
+// 图在 assets/，带 @1.5x/@2x 等多档，Electron 按屏幕缩放自动挑；改样子跑 scripts/make-tray-icons.ps1。
+const trayIcon = (visible) => nativeImage.createFromPath(path.join(ROOT, 'assets', visible ? 'tray.png' : 'tray-sleep.png'));
+
 function createTray() {
-  tray = new Tray(nativeImage.createEmpty());
+  tray = new Tray(process.platform === 'darwin' ? nativeImage.createEmpty() : trayIcon(settings.visible !== false));
   tray.on('click', (e) => (e.ctrlKey ? tray.popUpContextMenu(trayMenu) : togglePet()));
   tray.on('right-click', () => tray.popUpContextMenu(trayMenu));
   updateTrayIcon();
@@ -223,8 +233,8 @@ function buildTrayMenu() {
   }));
   const menu = Menu.buildFromTemplate([
     { label: visible ? '隐藏桌宠' : '显示桌宠', click: togglePet },
-    { label: `大小（${Math.round(settings.scale * 100)}%，按住 ⌘ 在角色上滚轮可微调）`, submenu: sizeItems },
-    { label: '回到右下角', click: () => { const p = defaultPosition(); win.setPosition(p.x, p.y); } },
+    { label: `大小（${Math.round(settings.scale * 100)}%，按住 ${process.platform === 'darwin' ? '⌘' : 'Ctrl'} 在角色上滚轮可微调）`, submenu: sizeItems },
+    { label: '回到右下角', click: () => { const p = defaultPosition(); moveWindow(p.x, p.y); } },
     {
       label: '角色',
       enabled: !process.env.PET_MODEL,

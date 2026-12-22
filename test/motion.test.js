@@ -29,6 +29,25 @@ test('拎起来是悬空的样子，这时点她没反应；放下先落地再�
   d.hold(true); assert.equal(d.acting, 'held'); assert.equal(d.play('wave'), false); assert.equal(d.update(1 / 30).pose.legs.follow, 1);
   d.hold(false); assert.equal(d.acting, 'land'); for (let i = 0; i < 90; i++) d.update(1 / 30); assert.notEqual(d.acting, 'land'); assert.notEqual(d.acting, 'held');
 });
+test('拎着拖：先吓一跳，再张开手慢慢扇像要飞，拖得越快扇得越快；拎着不动 3 秒扇累了，一拖又接着飞', async () => {
+  const { REST, createDirector, createMotion } = await load(); seed = 7;
+  const d = createDirector({ rnd }), m = createMotion(body(REST)); let last = null, leap = 0;
+  const run = (secs, v) => { const ys = [], fx = []; for (let i = 0; i < secs * 30; i++) { d.flap(v); const n = d.update(1 / 30), r = m.step(1 / 30, n.pose, n.speed); fx.push(...n.fx); ys.push(n.pose.left.to[2]);
+    for (const [b, q] of Object.entries(r.bones)) { assert.ok([q.x, q.y, q.z, q.w].every(Number.isFinite), b); if (last) leap = Math.max(leap, last[b].angleTo(q)); }
+    last = Object.fromEntries(Object.entries(r.bones).map(([b, q]) => [b, q.clone()])); } return { ys, fx }; };
+  const flips = (ys) => ys.slice(1).filter((y, i) => (y - ys[0]) * (ys[i] - ys[0]) < 0).length; // 过中线几次
+  d.hold(true); run(0.2, 0); assert.equal(d.acting, 'held', '刚拎起来先愣一下');
+  const slow = run(4, 0.3); assert.equal(d.acting, 'flap');
+  const fast = run(4, 3);
+  const span = (ys) => Math.max(...ys) - Math.min(...ys);
+  assert.ok(span(fast.ys) > 0.28, `手上下扇的幅度只有 ${span(fast.ys).toFixed(2)} 米`);
+  assert.ok(flips(fast.ys) > flips(slow.ys) * 1.3 && flips(fast.ys) <= 12, `快拖 4 秒过中线 ${flips(fast.ys)} 次、慢拖 ${flips(slow.ys)} 次（要慢而优雅，快拖也不超过每秒 1.5 下）`);
+  assert.ok(fast.fx.includes('feather'), '快拖时掉羽毛'); assert.ok(!slow.fx.includes('feather'), '慢慢拎着不掉毛');
+  const rest = run(4.5, 0); assert.equal(d.acting, 'tired'); assert.ok(rest.fx.includes('sweat'));
+  run(1, 2); assert.equal(d.acting, 'flap', '一拖又飞起来');
+  assert.ok(leap < 0.75, `扑腾时一帧转了 ${leap.toFixed(2)} 弧度`);
+  d.hold(false); assert.equal(d.acting, 'land');
+});
 test('按穿戴挑招牌姿势；自己选了姿势就只用那一个', async () => {
   const { posesFor, STYLES, sanitizeLook, POSES } = await load(), of = (id) => sanitizeLook(STYLES.find((s) => s.id === id).look);
   assert.equal(posesFor(of('neko'))[0], 'cat'); assert.equal(posesFor(of('witch'))[0], 'brim'); assert.equal(posesFor(of('angel'))[0], 'pray'); assert.equal(posesFor(of('school'))[0], 'peace');

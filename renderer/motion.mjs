@@ -88,6 +88,8 @@ export const ACTS = {
 };
 /** 平时轮着做的小动作 */
 const QUIET = ['tilt', 'peek', 'tuck', 'sway', 'stretch', 'yawn'];
+// 被拎着时：先吓一跳，然后张开手当翅膀慢慢扇，像要飞起来；拖得越快扇得越快，拎着不动 3 秒就扇累了垂下来
+const STARTLE = 0.35, TIRED = 3;
 const HELD = resolve('stand', { hips: { at: [0, 0.03, 0], turn: [-4, 0, 0] }, spine: [2, 0, 0], chest: [2, 0, 0], head: [4, 0, 4], ...both(ARMS.dangle), legs: { follow: 1, left: { at: [-0.01, 0.015, 0.03], out: 0, heel: 38, knee: 0 }, right: { at: [0.01, 0.0, -0.05], out: 0, heel: 44, knee: 0 } }, face: { wide: 0.8, brow: 1, open: 0.35, blush: 0.4 } });
 
 /** 看穿戴挑姿势：第一个是招牌姿势，出现得最多。look 为空就是默认女孩。 */
@@ -105,6 +107,7 @@ const SKIRTS = ['skirt', 'midi', 'dress'];
 /** 决定这一刻该摆什么姿势、什么表情。rnd 可替换，方便测试。 */
 export function createDirector({ rnd = Math.random } = {}) {
   let list = posesFor(null), still = null, held = false;
+  const fly = { t: 0, phase: 0, kick: 0, vel: 0, drive: 0, idle: 0, tired: false, feather: 0 };
   const fx = [], between = (a, b) => a + rnd() * (b - a);
   let base = null, act = null, step = 0, left = 0, time = 0, nextBase = between(9, 15), nextAct = between(4, 8), lastAct = '';
   /** 裙摆撑得比腿宽，垂着的手往外让一点；身前有兜的只有卫衣，别的上衣改成叉腰；Q 版手短，举手换个举法 */
@@ -112,6 +115,34 @@ export function createDirector({ rnd = Math.random } = {}) {
   const set = (id) => { const p = resolve(id); base = id !== list[0] && rnd() < 0.5 ? mirror(p) : p; };
   const enter = () => { const s = act[step]; left = s.t; if (s.fx) fx.push(s.fx); };
   set(list[0]);
+  /** 被拎着这一刻的姿势 */
+  function flying(dt) {
+    fly.t += dt;
+    fly.drive += (fly.vel - fly.drive) * (1 - Math.exp(-dt * 4));
+    fly.idle = fly.drive < 0.2 ? fly.idle + dt : 0;
+    if (fly.t < STARTLE) return HELD;
+    if (!fly.tired && fly.idle > TIRED) { fly.tired = true; fx.push('sweat'); }
+    if (fly.tired && fly.drive > 0.4) fly.tired = false;
+    if (fly.tired) return { ...HELD, head: [10, 0, 8], face: { sad: 0.8, lid: 0.4, open: 0.25, blush: 0.4 } };
+    // 像芭蕾的「天鹅臂」：慢慢地扇，手腕比手臂慢半拍（往上抬时手腕垂着、肘先走，往下压时手腕翘起），整条胳膊像一道波浪
+    const e = Math.min(1, fly.drive / 1.5), amp = 0.7 + 0.3 * e, hz = 0.8 + 0.6 * e;
+    fly.phase += dt * TAU * hz; fly.kick += dt * TAU * 0.45;
+    if (e > 0.35 && (fly.feather -= dt * e) <= 0) { fly.feather = 1.1; fx.push('feather'); }
+    const wing = (lag) => {
+      const a = ARMS.wing, ph = fly.phase - lag, w = Math.sin(ph) * amp, rise = Math.cos(ph) * amp; // rise > 0：正在往上抬
+      return { ...a, to: [a.to[0], a.to[1] - 0.04 * Math.abs(w), a.to[2] + 0.2 * w, a.to[3] + 0.03 * rise], point: [0.85, 0.15 * w - 0.6 * rise, 0.1], palm: [0, -1, 0.25 * rise] };
+    };
+    // 腿并拢、脚尖绷直，跟着轻轻前后荡，不乱蹬
+    const sway = Math.sin(fly.kick), leg = (c) => ({ at: [-0.008 * c, 0.02 + (c > 0 ? 0.012 : 0), 0.025 * sway * c - (c > 0 ? 0 : 0.03)], out: 0, heel: 46 + (c > 0 ? 0 : 6), knee: c > 0 ? 0 : 8 });
+    const lift = 0.018 * amp * Math.sin(fly.phase + Math.PI * 0.6); // 往下压的时候身子往上提
+    return {
+      ...HELD, speed: 1.5,
+      hips: { at: [0, 0.03 + lift, 0], turn: [-3 - 2 * e, 2 * sway, 0] }, spine: [-2, 0, 0], chest: [-3 - 2 * e, 0, 0], head: [-4 - 3 * e, 0, 6 + 2 * Math.sin(fly.phase * 0.5)],
+      left: wing(0), right: flipArm(wing(0.1)),
+      legs: { follow: 1, left: leg(1), right: leg(-1) },
+      face: { smile: 0.9, lid: 0.35, open: 0.15 + 0.15 * e, blush: 0.45 },
+    };
+  }
   return {
     /** 换了衣服：重新挑姿势 */
     dress(next) {
@@ -123,9 +154,11 @@ export function createDirector({ rnd = Math.random } = {}) {
     /** 固定在某个姿势不动（拍照、核对用）；null 恢复 */
     still(id) { still = id; act = null; fx.length = 0; nextAct = between(4, 8); nextBase = between(9, 15); if (id) { base = typeof id === 'string' ? resolve(id) : id; } else set(list[0]); },
     play(name) { if (!ACTS[name] || held) return false; act = ACTS[name](base); step = 0; enter(); lastAct = name; nextAct = between(6, 12); return true; },
-    hold(on) { if (on === held) return; held = on; act = null; if (!on) this.play('land'); else fx.push('bang'); },
+    hold(on) { if (on === held) return; held = on; act = null; if (!on) this.play('land'); else { fx.push('bang'); Object.assign(fly, { t: 0, phase: 0, kick: 0, vel: 0, drive: 0, idle: 0, tired: false, feather: 0.6 }); } },
+    /** 拎着移动的速度（米/秒，不分方向），决定扇得多快 */
+    flap(v) { fly.vel = Math.abs(v) || 0; },
     get busy() { return !!act || held; },
-    get acting() { return act ? lastAct : held ? 'held' : ''; },
+    get acting() { return act ? lastAct : held ? (fly.t < STARTLE ? 'held' : fly.tired ? 'tired' : 'flap') : ''; },
     update(dt) {
       time += dt;
       if (act && (left -= dt) <= 0) { step += 1; if (step < act.length) enter(); else act = null; }
@@ -133,14 +166,14 @@ export function createDirector({ rnd = Math.random } = {}) {
         if ((nextBase -= dt) <= 0) { nextBase = between(9, 17); const main = rnd() < 0.5; set(main ? list[0] : list[Math.floor(rnd() * list.length)]); }
         if ((nextAct -= dt) <= 0) { const pick = QUIET.filter((a) => a !== lastAct && !(a === 'sway' && !list.includes('lean') && list.length > 1)); this.play(pick[Math.floor(rnd() * pick.length)]); }
       }
-      const s = act && act[step], p = held ? HELD : s ? { ...base, ...s } : base;
+      const s = act && act[step], p = held ? flying(dt) : s ? { ...base, ...s } : base;
       // 呼吸和轻微的重心晃动，一直都有
       const k = still ? 0 : 1, br = Math.sin(time * 1.7) * k, a = Math.sin(time * 0.55) * k, c = Math.sin(time * 0.37 + 1) * k, sh = p.shake ? Math.sin(time * 38) * p.shake : 0;
       const wag = (arm) => { if (!arm.swing) return arm; const w = Math.sin(time * TAU * arm.swing[3]); return { ...arm, to: [arm.to[0], ...arm.to.slice(1).map((q, i) => q + arm.swing[i] * w)], point: [arm.point[0] + 0.55 * w * Math.sign(arm.swing[0] || 1), arm.point[1], arm.point[2]] }; };
       const L = wag(still ? p.left : swapArm(p.left, swaps)), R = wag(still ? p.right : swapArm(p.right, swaps));
       return {
         pose: { ...p, hips: { at: plus(p.hips.at, [0.004 * a, -0.0015 * br + (p.float || 0) * Math.sin(time * 1.5) * k, 0]), turn: plus(p.hips.turn, [0, 1.4 * c, 0.9 * a]) }, spine: plus(p.spine, [0.5 * br, 0, -0.9 * a]), chest: plus(p.chest, [-1.1 * br, -0.8 * c, sh]), head: plus(p.head, [0.7 * Math.sin(time * 0.8) * k, 1.6 * c, 1.3 * Math.sin(time * 0.5 + 2) * k]), left: { ...L, shrug: (L.shrug || 0) + 1.3 * br }, right: { ...R, shrug: (R.shrug || 0) + 1.3 * br } },
-        face: p.face || {}, look: p.look || null, speed: (s && s.speed) || (held ? 1.6 : 1), fx: fx.splice(0),
+        face: p.face || {}, look: p.look || null, speed: (s && s.speed) || (held ? p.speed || 1.6 : 1), fx: fx.splice(0),
       };
     },
   };
