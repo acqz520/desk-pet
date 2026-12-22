@@ -13,7 +13,8 @@
 const W = 400, H = 600;
 const app = new PIXI.Application({ view: document.getElementById('l2d'), width: W, height: H, resolution: 2, backgroundAlpha: 0, preserveDrawingBuffer: true, autoStart: false });
 app.ticker.stop();
-const model = await PIXI.live2d.Live2DModel.from('../../models/Hiyori/Hiyori.model3.json', { autoInteract: false, autoUpdate: false });
+const MODEL = new URLSearchParams(location.search).get('model') || 'Hiyori'; // ?model=Mao
+const model = await PIXI.live2d.Live2DModel.from(`../../models/${MODEL}/${MODEL}.model3.json`, { autoInteract: false, autoUpdate: false });
 app.stage.addChild(model);
 const s = (W / model.internalModel.width) * 1.0;
 model.scale.set(s);

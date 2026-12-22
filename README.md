@@ -6,7 +6,7 @@ Live2D 桌宠 MVP：Electron 透明置顶窗口 + PixiJS 6 + pixi-live2d-display
 
 ```bash
 npm install
-npm run setup   # 下载 Cubism Core、示例模型 Hiyori、MediaPipe 人脸模型和自测用示例人像，都不进 git
+npm run setup   # 下载 Cubism Core、示例模型 Mao 和 Hiyori、MediaPipe 人脸和人体模型、自测用示例人像，都不进 git
 npm start
 ```
 
@@ -19,6 +19,7 @@ macOS 菜单栏会出现 🐾：**单击直接显示 / 隐藏桌宠**（隐藏�
 - 眼神和头跟随全局鼠标（鼠标在窗口外也跟）
 - 按住角色拖动；单击触发 `TapBody` 动作和随机台词气泡，点头部会说「别摸头啦！」
 - 调大小：托盘菜单「大小」选小/中/大/特大，或鼠标放在角色上按住 ⌘ 滚轮微调（40%–250%，不超过屏幕高度）；缩放时脚的位置不动，大小重启后保留
+- 换角色：托盘菜单「角色」选 Mao（默认，手臂能举起、挥手）或 Hiyori，重启后记住
 - 限 30fps，降低常驻耗电
 - 面捕：摄像头驱动角色转头、点头、歪头、眨眼、眼珠、张嘴、笑、挑眉；拍得到上半身时还驱动身体转向、侧倾和手臂（头身分离），见下节
 
@@ -37,12 +38,15 @@ macOS 菜单栏会出现 🐾：**单击直接显示 / 隐藏桌宠**（隐藏�
 - 只转头、肩膀没动 → 只有头转（`ParamAngleX/Z`），身体参数为 0。
 - 肩膀也转了或整个人侧倾 → 身体跟着动（`ParamBodyAngleX/Z`，Hiyori 范围 ±10），头的参数换成"相对身体"的角度，所以头不会被转两遍。
 - 转身角用 Pose 的 3D 世界坐标算（静止时抖 ±2°，图像深度 z 会抖 ±8°），再加 5° 转身 / 2° 侧倾的死区，坐着不动时身体不晃。
-- 手臂：上臂张开的角度 → `ParamArmLA/RA`；识别到手臂时固定用自然下垂那套手臂（`PartArmA`）。肘不可见的一侧不接管。
+- 手臂：换算代码输出上臂、前臂的角度，`renderer/rigs.js` 再按模型翻译成它自己的参数。肘不可见的一侧不接管。
+  - Mao：上臂张开驱动肩，前臂驱动肘；前臂举过 130° 换成举手的那套手臂（降到 100° 以下才放下），前臂左右摆就是挥手。
+  - Hiyori：只有「张开」一个参数，最多约 20°，抬不过肩。
 - 拍不到肩膀（只露脸）时身体固定不动，和以前一样只驱动头。
 
 已知局限：
 
-- Hiyori 的手臂只能向外张开约 20°，抬不过肩，也没有手腕和手指：举手、挥手在角色上只是手臂张开一点。要做到举手挥手，得换一个手臂骨骼更全的模型。
+- Mao 的手臂是两套图切换：放下和举起之间是直接换过去的，没有中间过程；双手比心、抱臂这类姿势做不出来（抱臂时她会变成背着手）。
+- 手指、手腕、腿、走动都没有驱动；要逐根手指或全身跟随，得换 3D 模型（VRM）。
 - 坐在桌前时摄像头一般拍不到手肘，手臂通常不会被驱动；身体转向和侧倾只要拍得到两肩就行。
 
 - 只用几何关键点，没用 MediaPipe 的 52 个 blendshape；眼睛、嘴型的灵敏度靠经验系数，换人、换光线可能要调。
@@ -58,6 +62,8 @@ cp -R ~/Downloads/MyChar models/MyChar
 PET_MODEL=models/MyChar/MyChar.model3.json npm start
 ```
 
+手臂和嘴的参数命名各家不同，`renderer/rigs.js` 会按模型有哪些参数自动选适配；新模型的手臂不动时，在那里加一个适配，用 `demo/tools/probe-params.html?model=<目录名>` 看每个参数的实际效果。
+
 点击动作用的是 `TapBody` 组，新模型没有这个组时点击只出气泡。
 
 ## 测试
@@ -72,8 +78,9 @@ npm test   # 关键点 → 参数的单测：方向、镜像、闭眼对应哪�
 await __pet.startTracking({ source: 'demo' });
 __pet.demo.state.auto = false; __pet.demo.state.rollDeg = 0;  // 先摆正，稳住后自动校准
 __pet.tracker.recalibrate();
-__pet.demo.state.rollDeg = 15;           // 照片在画面里顺时针歪 15°
-__pet.tracker.stats.lastParams.ParamAngleZ;  // 约 -15：镜像后角色逆时针歪
+__pet.demo.state.rollDeg = 12;           // 照片在画面里顺时针歪 12°，等 2 秒
+__pet.tracker.stats.lastParams.ParamAngleZ;  // 整张照片一起歪 = 身体侧倾，头相对身体只剩约 -2
+__pet.tracker.stats.lastParams.ParamBodyAngleZ;  // 约 -5：镜像后身体往屏幕左边倒
 ```
 
 ## 面捕对比演示
@@ -84,7 +91,7 @@ __pet.tracker.stats.lastParams.ParamAngleZ;  // 约 -15：镜像后角色逆时�
 npm run demo   # 起本地服务器（127.0.0.1:5179）
 ```
 
-- 实时播放：打开 http://127.0.0.1:5179/demo/index.html ，点画面从头播放
+- 实时播放：打开 http://127.0.0.1:5179/demo/index.html ，点画面从头播放；加 `?model=Hiyori` 看 Hiyori
 - 抽帧检查：`demo/index.html?record=1&snap=3.1,18` 用和录制相同的逐帧计算，只把这几个时刻存成 `demo/out/snap-<秒>.jpg`
 - 录视频：打开 `demo/index.html?record=1`，逐帧写到 `demo/out/frames/`，录完合成：
 
@@ -100,7 +107,7 @@ ffmpeg -framerate 30 -i demo/out/frames/%05d.jpg -c:v libx264 -pix_fmt yuv420p -
 
 ## 授权
 
-- Cubism Core 和 Hiyori 模型属于 Live2D Inc.，个人和评估用途免费；商用前要看 Live2D 的 SDK 发布授权和模型的 Free Material License。
+- Cubism Core 和 Mao、Hiyori 模型属于 Live2D Inc.，个人和评估用途免费；商用前要看 Live2D 的 SDK 发布授权和模型的 Free Material License。
 - 所以 `vendor/` 和 `models/` 都在 `.gitignore` 里。
 
 ## 下一步

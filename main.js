@@ -11,8 +11,10 @@ const BASE_H = 480;
 const MIN_SCALE = 0.4;
 const MAX_SCALE = 2.5;
 const SIZE_PRESETS = [['小', 0.6], ['中', 1], ['大', 1.5], ['特大', 2]];
-// 模型可用环境变量换：PET_MODEL=models/xxx/xxx.model3.json npm start
-const MODEL = process.env.PET_MODEL || 'models/Hiyori/Hiyori.model3.json';
+// 内置角色，托盘菜单「角色」里切换（记住选择）。也可用环境变量换成任意模型：PET_MODEL=models/xxx/xxx.model3.json npm start
+const CHARACTERS = [['Mao（手臂能举起、挥手）', 'Mao'], ['Hiyori', 'Hiyori']];
+const modelPath = () => process.env.PET_MODEL || `models/${settings.model}/${settings.model}.model3.json`;
+const petUrl = () => `pet://app/renderer/index.html?model=${encodeURIComponent('pet://app/' + modelPath())}`;
 
 // 用自定义协议提供项目内文件，渲染层用 fetch/XHR 读模型时不受 file:// 限制。
 protocol.registerSchemesAsPrivileged([
@@ -27,7 +29,7 @@ let tracking = false; // 面捕是否开着，由渲染层回报
 
 // 用户设置（目前只有缩放），存在 userData/settings.json，重启后保留。
 const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
-let settings = { scale: 1, visible: true };
+let settings = { scale: 1, visible: true, model: 'Mao' };
 function loadSettings() {
   try { settings = { ...settings, ...JSON.parse(fs.readFileSync(settingsFile(), 'utf8')) }; } catch { /* 第一次启动没有文件 */ }
 }
@@ -86,7 +88,7 @@ function createWindow() {
   win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   // 默认整窗穿透，渲染层发现鼠标落在角色身上时再关掉穿透。
   win.setIgnoreMouseEvents(true, { forward: true });
-  win.loadURL(`pet://app/renderer/index.html?model=${encodeURIComponent('pet://app/' + MODEL)}`);
+  win.loadURL(petUrl());
 
   // 把全局鼠标位置（相对窗口）推给渲染层，用来做眼神跟随；鼠标在窗口外也能跟。
   cursorTimer = setInterval(() => {
@@ -123,7 +125,8 @@ const togglePet = () => setPetVisible(!(win && win.isVisible()));
 // 调试入口（node --inspect 时可调用）：自测菜单栏切换用
 global.__deskPet = {
   togglePet,
-  state: () => ({ visible: !!(win && win.isVisible()), title: tray && tray.getTitle(), menu: trayMenu && trayMenu.items[0].label, saved: settings.visible }),
+  setCharacter,
+  state: () => ({ model: settings.model, characters: trayMenu && trayMenu.items.find((i) => i.label === '角色').submenu.items.map((i) => [i.label, i.checked]), visible: !!(win && win.isVisible()), title: tray && tray.getTitle(), menu: trayMenu && trayMenu.items[0].label, saved: settings.visible }),
 };
 
 function updateTrayIcon() {
@@ -141,6 +144,15 @@ function createTray() {
   buildTrayMenu();
 }
 
+function setCharacter(id) {
+  if (settings.model === id || !win) return;
+  settings.model = id;
+  saveSettings();
+  tracking = false; // 重新加载页面，面捕随之停掉
+  win.loadURL(petUrl());
+  buildTrayMenu();
+}
+
 function buildTrayMenu() {
   if (!tray) return;
   const visible = win ? win.isVisible() : true;
@@ -151,6 +163,11 @@ function buildTrayMenu() {
     { label: visible ? '隐藏桌宠' : '显示桌宠', click: togglePet },
     { label: `大小（${Math.round(settings.scale * 100)}%，按住 ⌘ 在角色上滚轮可微调）`, submenu: sizeItems },
     { label: '回到右下角', click: () => { const p = defaultPosition(); win.setPosition(p.x, p.y); } },
+    {
+      label: '角色',
+      enabled: !process.env.PET_MODEL,
+      submenu: CHARACTERS.map(([label, id]) => ({ label, type: 'radio', checked: settings.model === id, click: () => setCharacter(id) })),
+    },
     { type: 'separator' },
     tracking
       ? { label: '关闭面捕', click: () => sendTracking('stop') }

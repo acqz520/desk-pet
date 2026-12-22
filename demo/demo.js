@@ -41,10 +41,10 @@ const ACTIONS = [
   { name: '微笑', short: '微笑', cam: 'close', hint: '嘴角上扬 → 嘴型 + 眯眼 + 脸红一起动', dur: 2.6, pose: (t, d) => ({ head: { smile: env(t, d) } }) },
   { name: '开口大笑', short: '大笑', cam: 'close', hint: '笑 + 张嘴：嘴型变成大大的笑口', dur: 2.6, pose: (t, d) => ({ head: { smile: env(t, d), jaw: 0.75 * env(t, d) } }) },
   { name: '挑眉', short: '挑眉', cam: 'close', hint: '眉毛到眼睛的距离 → ParamBrowLY / BrowRY', dur: 2.4, pose: (t, d) => ({ head: { brow: env(t, d) } }) },
-  { name: '举手', short: '举手', cam: 'body', hint: '上臂张开的角度 → ParamArmRA（Hiyori 的手臂最多只能张开约 20°）', dur: 3.0,
+  { name: '举手', short: '举手', cam: 'body', hint: '上臂张开、前臂朝上 → 角色先张开手臂，前臂举过 130° 换成举手的那套手臂', dur: 3.0,
     pose: (t, d) => { const e = env(t, d); return { body: { armL: { abd: 8 + 80 * e, bend: 4 + 70 * e } } }; } },
-  { name: '挥手', short: '挥手', cam: 'body', hint: '举着手左右摆前臂；角色手臂张开，配合笑', dur: 3.4,
-    pose: (t, d) => { const e = env(t, d); return { head: { smile: 0.7 * e }, body: { armL: { abd: 8 + 82 * e, bend: 4 + (66 + 24 * Math.sin(t * 9)) * e } } }; } },
+  { name: '挥手', short: '挥手', cam: 'body', hint: '举着手左右摆前臂 → 角色举着法杖跟着挥，配合笑', dur: 3.4,
+    pose: (t, d) => { const e = env(t, d); return { head: { smile: 0.7 * e }, body: { armL: { abd: 8 + 82 * e, bend: 4 + (76 + 26 * Math.sin(t * 9)) * e } } }; } },
   { name: '组合：边转身边说话', short: '组合', cam: 'body', hint: '头、身体、手臂、表情同时工作，One Euro 滤波去抖', dur: 5,
     pose: (t, d) => {
       const e = env(t, d);
@@ -67,8 +67,8 @@ const BARS = [
   { id: 'ParamAngleZ', label: '歪头', range: [-30, 30], color: C.blue },
   { id: 'ParamBodyAngleX', label: '身体转向', range: [-10, 10], color: C.purple, deg: true },
   { id: 'ParamBodyAngleZ', label: '身体侧倾', range: [-10, 10], color: C.purple, deg: true },
-  { id: 'ParamArmRA', label: '手臂（屏幕左）', range: [-10, 10], color: C.purple },
-  { id: 'ParamArmLA', label: '手臂（屏幕右）', range: [-10, 10], color: C.purple },
+  { id: '_armSL_abd', label: '上臂（屏幕左）', range: [0, 180], color: C.purple, deg: true },
+  { id: '_armSL_fore', label: '前臂（屏幕左）', range: [0, 200], color: C.purple, deg: true },
   { id: 'ParamEyeROpen', label: '左眼睁开', range: [0, 1], color: C.green },
   { id: 'ParamEyeLOpen', label: '右眼睁开', range: [0, 1], color: C.green },
   { id: 'ParamEyeBallX', label: '眼珠', range: [-1, 1], color: C.green },
@@ -88,14 +88,21 @@ let mapper = newMapper();
 
 const L2D_W = 380, L2D_H = 470;
 // 角色镜头：s = 相对"宽度撑满"的放大倍数，y = 上边裁掉模型高度的比例
-const CAM = { body: { s: 1.3, y: 0.0 }, wide: { s: 2.6, y: 0.06 }, close: { s: 5.2, y: 0.13 } };
+// ?model=Hiyori 换回 Hiyori。各模型头的位置不同，镜头分开调。
+const MODEL = QS.get('model') || 'Mao';
+const CAMS = {
+  Hiyori: { body: { s: 1.3, y: 0.0 }, wide: { s: 2.6, y: 0.06 }, close: { s: 5.2, y: 0.13 } },
+  Mao: { body: { s: 1.2, y: 0.0 }, wide: { s: 2.0, y: 0.08 }, close: { s: 3.4, y: 0.135 } },
+};
+const CAM = CAMS[MODEL] || CAMS.Hiyori;
+{ const z = QS.get('cam'); if (z) { const [k, zs, zy] = z.split(','); CAM[k] = { s: +zs, y: +zy }; } } // ?cam=close,4.2,0.17 调镜头
 const cam = { ...CAM.body };
 const app = new PIXI.Application({
   view: document.getElementById('l2d'), width: L2D_W, height: L2D_H, resolution: 2.4,
   backgroundAlpha: 0, antialias: true, preserveDrawingBuffer: true, autoStart: false,
 });
 app.ticker.stop();
-const model = await PIXI.live2d.Live2DModel.from('../models/Hiyori/Hiyori.model3.json', { autoInteract: false, autoUpdate: false });
+const model = await PIXI.live2d.Live2DModel.from(`../models/${MODEL}/${MODEL}.model3.json`, { autoInteract: false, autoUpdate: false });
 app.stage.addChild(model);
 function applyCam() {
   const s = (L2D_W / model.internalModel.width) * cam.s;
@@ -106,14 +113,14 @@ function applyCam() {
 applyCam();
 let faceParams = null;
 const core = model.internalModel.coreModel;
+// 通用参数 → 模型自己的参数（和桌宠同一份 renderer/rigs.js）
+const newRig = () => PetRigs.detectRig(PetRigs.paramIds(core));
+let modelRig = newRig();
 model.internalModel.on('beforeModelUpdate', () => {
   if (!faceParams) return;
-  for (const [id, v] of Object.entries(faceParams)) core.setParameterValueById(id, v);
-  // 识别到手臂时固定用 A 套手臂（自然下垂、ArmLA/RA 控制张开），和桌宠一致
-  if ('ParamArmLA' in faceParams || 'ParamArmRA' in faceParams) {
-    core.setPartOpacityById('PartArmA', 1);
-    core.setPartOpacityById('PartArmB', 0);
-  }
+  const { params, parts } = modelRig.apply(faceParams);
+  for (const [id, v] of Object.entries(params)) core.setParameterValueById(id, v);
+  for (const [id, v] of Object.entries(parts)) core.setPartOpacityById(id, v);
 });
 
 // ---------- 画面 ----------
@@ -134,10 +141,10 @@ const LEFT_CAM = {
   body: null,
 };
 {
-  // 全身：从头顶到髋部都在标签下面的区域里，左右要放得下平举的手臂（肩宽一半 + 上臂 + 前臂约 6 个眼距）
+  // 全身：从头顶到髋部都在标签下面的区域里，左右要放得下平举的手臂（肩宽一半 + 上臂 + 前臂约 7 个眼距）
   const top = 56, bottom = 36, U = bodyRig.unit;
   const h = hipY + U * 0.4 - faceTop;
-  const scale = Math.min((PANEL.h - top - bottom) / h, (PANEL.w / 2 - 14) / (U * 6.2));
+  const scale = Math.min((PANEL.h - top - bottom) / h, (PANEL.w / 2 - 14) / (U * 7.2));
   const y0 = top + (PANEL.h - top - bottom - h * scale) / 2; // 竖直方向居中
   LEFT_CAM.body = { scale, cy: faceTop + (PANEL.h / 2 - y0) / scale };
 }
@@ -403,6 +410,7 @@ function step(t, dtMs) {
 
 function restart() {
   mapper = newMapper();
+  modelRig = newRig();
   faceParams = null;
 }
 

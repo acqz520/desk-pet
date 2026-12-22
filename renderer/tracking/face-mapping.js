@@ -115,7 +115,7 @@
 
   // ---------- 身体：MediaPipe Pose Landmarker 的 33 个点 ----------
   // 11 / 12 = 被拍者的左 / 右肩（左肩在图像右侧），13 / 14 肘，15 / 16 腕。
-  const POSE = { lShoulder: 11, rShoulder: 12, lElbow: 13, rElbow: 14 };
+  const POSE = { lShoulder: 11, rShoulder: 12, lElbow: 13, rElbow: 14, lWrist: 15, rWrist: 16 };
   const VISIBLE = 0.5;
   const BODY_DEADZONE = { yaw: 5, roll: 2 };
 
@@ -124,6 +124,7 @@
    *   bodyYaw  度，正 = 左肩离镜头更远 = 被拍者向自己左边转身（和头部 yaw 同一约定）
    *   bodyRoll 度，正 = 图像右侧的肩更低 = 身体在画面里顺时针歪
    *   armL / armR 上臂离开躯干的角度（0 = 自然下垂，90 = 平举），该侧不可信时为 null
+   *   foreL / foreR 前臂（肘 → 腕）的朝向，同样从竖直向下往外量：90 = 平举，180 = 竖直朝上，超过 180 = 往头这边收
    * world 可选：Pose Landmarker 的 worldLandmarks（米，原点在两髋中点）。有它时转身角用它算：
    * 示例人像静止时，图像深度 z 算出的转身角抖 ±8°（标准差），世界坐标只抖 ±1.9°（2026-12-21 实测）。
    */
@@ -137,10 +138,13 @@
     const cos = Math.cos(-bodyRoll), sin = Math.sin(-bodyRoll);
     // 上臂向量先去掉身体侧倾，再量它离竖直向下有多少度；outward 是远离身体中线的方向。
     const arm = (S, E, outward) => {
-      if (E.v < VISIBLE) return null;
+      if (S.v < VISIBLE || E.v < VISIBLE) return null;
       const vx = E.x - S.x, vy = E.y - S.y;
       const rx = vx * cos - vy * sin, ry = vx * sin + vy * cos;
-      return Math.atan2(rx * outward, ry) * DEG;
+      const a = Math.atan2(rx * outward, ry) * DEG;
+      // 取 (-130, 230]：举手时前臂往外倒、往里收是连续的 170 → 190，不会在 ±180 处跳。
+      // 接缝不能放在 -90：双臂交叉时前臂正好在 -90 ~ -115，会跳成 260 被当成举手。
+      return a <= -130 ? a + 360 : a;
     };
     let bodyYaw = Math.atan2(dz, Math.hypot(dx, dy)) * DEG;
     if (world && world[POSE.lShoulder] && world[POSE.rShoulder]) {
@@ -152,6 +156,8 @@
       bodyRoll: bodyRoll * DEG,
       armL: arm(L, P(POSE.lElbow), 1),
       armR: arm(R, P(POSE.rElbow), -1),
+      foreL: arm(P(POSE.lElbow), P(POSE.lWrist), 1),
+      foreR: arm(P(POSE.rElbow), P(POSE.rWrist), -1),
     };
   }
 
@@ -199,6 +205,12 @@
       const [toL, toR] = mirror ? ['ParamArmRA', 'ParamArmLA'] : ['ParamArmLA', 'ParamArmRA'];
       if (body.armL != null) arms[toL] = armA(body.armL, base.armL);
       if (body.armR != null) arms[toR] = armA(body.armR, base.armR);
+      // 屏幕左右两侧手臂的绝对角度（度），给 renderer/rigs.js 按模型换算；以 _ 开头，不是 Live2D 参数。
+      const [sl, sr] = mirror ? ['L', 'R'] : ['R', 'L'];
+      for (const [side, who] of [['SL', sl], ['SR', sr]]) {
+        if (body['arm' + who] != null) arms[`_arm${side}_abd`] = body['arm' + who];
+        if (body['arm' + who] != null && body['fore' + who] != null) arms[`_arm${side}_fore`] = body['fore' + who];
+      }
     }
 
     return {
@@ -250,6 +262,8 @@
     // 身体动得慢，平滑多一点
     ParamBodyAngleX: { minCutoff: 0.6, beta: 0.02 }, ParamBodyAngleZ: { minCutoff: 0.6, beta: 0.02 },
     ParamArmLA: { minCutoff: 1.5, beta: 0.05 }, ParamArmRA: { minCutoff: 1.5, beta: 0.05 },
+    _armSL_abd: { minCutoff: 1.5, beta: 0.05 }, _armSR_abd: { minCutoff: 1.5, beta: 0.05 },
+    _armSL_fore: { minCutoff: 2, beta: 0.1 }, _armSR_fore: { minCutoff: 2, beta: 0.1 }, // 挥手要跟得上
     ParamEyeLOpen: { minCutoff: 4, beta: 0.5 }, ParamEyeROpen: { minCutoff: 4, beta: 0.5 },
     ParamMouthOpenY: { minCutoff: 3, beta: 0.5 },
   };

@@ -117,14 +117,15 @@
   let demo = null;
   let starting = false;
   const core = model.internalModel.coreModel;
+  // 通用参数 → 这个模型自己的参数和部件（Hiyori、Mao 各不相同，见 rigs.js）
+  const rig = PetRigs.detectRig(PetRigs.paramIds(core));
+  console.log('[desk-pet] rig', rig.name);
   model.internalModel.on('beforeModelUpdate', () => {
     if (!faceParams) return;
-    for (const [id, v] of Object.entries(faceParams)) core.setParameterValueById(id, v);
-    // 识别到手臂时固定用 A 套手臂（自然下垂、ArmLA/RA 控制张开），不让待机动作切到双手合在胸前的 B 套。
-    if ('ParamArmLA' in faceParams || 'ParamArmRA' in faceParams) {
-      core.setPartOpacityById('PartArmA', 1);
-      core.setPartOpacityById('PartArmB', 0);
-    }
+    const { params, parts } = rig.apply(faceParams);
+    for (const [id, v] of Object.entries(params)) core.setParameterValueById(id, v);
+    // 识别到手臂时由面捕决定显示哪套手臂，不让待机动作切走
+    for (const [id, v] of Object.entries(parts)) core.setPartOpacityById(id, v);
   });
 
   async function startTracking({ source = 'camera', calibrationFrames = 20 } = {}) {
