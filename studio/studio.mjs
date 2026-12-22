@@ -173,7 +173,7 @@ const PAGES = {
   style: () => {
     const styles = el('div', { className: 'cards' }, ...STYLES.map((s) => card(s.label, styleThumbs && styleThumbs[s.id], () => { commit(keep(sanitizeLook(s.look))); setView('body'); })));
     const mine = el('div', { className: 'cards' }, el('div', { className: 'card add' }, el('button', { type: 'button', textContent: '＋ 存下现在的', onclick: saveNow, disabled: !avatar })), ...saves.map((s, i) => card(`角色 ${saves.length - i}`, s.img, () => { commit(s.look); setView('body'); }, () => removeSave(i))));
-    return [...pickOf('finish'), el('p', { className: 'note', textContent: '「动画」是平涂描边；「质感」有真实光影、布料纹理和头发高光。' }), el('h3', { textContent: '一键风格' }), styles, el('h3', { textContent: '我的角色' }), mine, el('p', { className: 'note', textContent: '存在这个浏览器里。换电脑或发给别人，用下面的「分享码」。' })];
+    return [...pickOf('finish'), el('p', { className: 'note', textContent: '「动画」是平涂描边；「质感」多了柔和的投影、布料纹理和褶皱。' }), el('h3', { textContent: '一键风格' }), styles, el('h3', { textContent: '我的角色' }), mine, el('p', { className: 'note', textContent: '存在这个浏览器里。换电脑或发给别人，用下面的「分享码」。' })];
   },
   face: () => [...slidersOf('face', (part) => (part === '眼睛' ? [...color('eye'), ...color('eye2')] : [])), ...accGrid('makeup', '点缀'), ...color('lip'), ...color('skin')],
   hair: () => [...pickOf('hairStyle'), ...slidersOf('hair').slice(1), ...accGrid('hair'), ...color('hair'), ...color('hairTip')],

@@ -70,14 +70,14 @@ macOS 菜单栏会出现 🐾：**单击直接显示 / 隐藏桌宠**（隐藏�
 
 状态栏菜单点「捏脸…」，或者 `npm run studio` 后在浏览器打开 http://127.0.0.1:5179/studio/ 。底子是 3D 女孩，改完点「放到桌面」，桌宠马上换成「我捏的角色」。
 
-- **画风**（在「风格」页）：「动画」是平涂描边；「质感」按真实光照算，有投影、布料纹理和褶皱、头发高光、皮肤透光。
+- **画风**（在「风格」页）：「动画」是平涂描边；「质感」在动画画法上加柔和投影、布料纹理、褶皱和同色系描边，脸和头发保持原画法。
 - **风格**：8 套一键搭配；「我的角色」可以存 24 个，存在当前浏览器里（菜单打开的窗口和浏览器各存各的），换电脑用「分享码」。
 - **脸 / 头发 / 体型**：脸型五官、妆容、异色瞳、发型、长度、发尾渐变、高矮胖瘦。
 - **衣服**：上衣、下装、外套、袜子、鞋，花纹和胸前图案，胸前能写最多 8 个字。
 - **配饰**：头上、脸上和脖子、身上三类。
 - 每页都能「只随机这一页」；「拍照」存 1200×1600 的透明底 PNG。
 
-代码：`renderer/look.mjs` 是数据格式和选项，`renderer/vrm-custom.mjs` 改身形和颜色，`renderer/wardrobe.mjs` 做衣服，`renderer/accessories.mjs` 做发型和配饰，`renderer/cloth-sim.mjs` 是裙子和围裙的布料模拟，`renderer/finish.mjs` 是质感画风的灯光和材质，`studio/` 是网页。改完跑 `npm run character -- looks`（约 30 秒，可加 `wear`、`style`、`soft` 等只出一张），再打开 `demo/out/look-*.jpg` 逐格看有没有穿模。
+代码：`renderer/look.mjs` 是数据格式和选项，`renderer/vrm-custom.mjs` 改身形和颜色，`renderer/wardrobe.mjs` 做衣服，`renderer/accessories.mjs` 做发型和配饰，`renderer/cloth-sim.mjs` 是裙子和围裙的布料模拟，`renderer/finish.mjs` 是质感画风和写实角色的灯光、材质，`studio/` 是网页。改完跑 `npm run character -- looks`（约 30 秒，可加 `wear`、`style`、`soft` 等只出一张），再打开 `demo/out/look-*.jpg` 逐格看有没有穿模。
 
 局限：只支持这一个底子，Seed-san 和 2D 角色不能捏；只有裙子和围裙有布料模拟，袖子、外套下摆不会飘；短裙高抬腿时会露出里面的黑色打底裤。
 

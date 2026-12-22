@@ -1,22 +1,22 @@
-// 「质感」画风：把动画画法的材质换成按真实光照计算的材质（布料纹理和褶皱、头发高光、皮肤透光），加环境光、投影和轮廓光。
-// 原来的动画材质一直留着，切回去就是原样；写实角色（非 MToon 材质的模型）也用这里的灯光和皮肤、头发处理。
+// 「质感」画风：仍是动画画法，脸、皮肤、头发用原来的材质（五官是按平涂设计的，套真实光照会像塑料娃娃），
+// 只加柔和投影、同色系描边，衣服多了布料纹理、褶皱和渐变的明暗。切回「动画」就是原样。
+// 写实角色（非 MToon 材质的模型）走 realistic()：真实光照、皮肤透光、头发高光。
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
 // 布料：weave 纹理种类，scale 一格多少米，depth 纹理深浅（米），fold 褶皱深浅（米）
 const FABRIC = {
-  jersey: { weave: 1, scale: 0.0022, depth: 0.00016, fold: 0.0045, rough: 0.92, sheen: 0.25 },
-  knit: { weave: 2, scale: 0.0105, depth: 0.0016, fold: 0.003, rough: 0.96, sheen: 0.6 },
-  fleece: { weave: 3, scale: 0.004, depth: 0.0005, fold: 0.006, rough: 1, sheen: 0.7 },
-  twill: { weave: 4, scale: 0.0034, depth: 0.0003, fold: 0.0045, rough: 0.88, sheen: 0.2 },
-  wool: { weave: 4, scale: 0.005, depth: 0.0004, fold: 0.0022, rough: 0.95, sheen: 0.5 },
-  velvet: { weave: 3, scale: 0.002, depth: 0.0002, fold: 0.005, rough: 0.8, sheen: 1 },
-  sock: { weave: 2, scale: 0.004, depth: 0.0005, fold: 0.0006, rough: 0.92, sheen: 0.4 },
-  nylon: { weave: 0, scale: 1, depth: 0, fold: 0, rough: 0.55, sheen: 0.5 },
-  leather: { weave: 3, scale: 0.0035, depth: 0.00022, fold: 0.0014, rough: 0.42, sheen: 0 },
-  solid: { weave: 0, scale: 1, depth: 0, fold: 0, rough: 0.5, sheen: 0.15 },
+  jersey: { weave: 0, scale: 1, depth: 0, fold: 0.0045 },
+  knit: { weave: 2, scale: 0.0085, depth: 0.001, fold: 0.0012 },
+  fleece: { weave: 0, scale: 1, depth: 0, fold: 0.006 },
+  twill: { weave: 4, scale: 0.0034, depth: 0.00016, fold: 0.0045 },
+  wool: { weave: 0, scale: 1, depth: 0, fold: 0.0045 },
+  pleat: { weave: 0, scale: 1, depth: 0, fold: 0 },
+  sock: { weave: 2, scale: 0.0045, depth: 0.0003, fold: 0 },
+  leather: { weave: 0, scale: 1, depth: 0, fold: 0.0008, shine: 0.1 },
+  solid: { weave: 0, scale: 1, depth: 0, fold: 0 },
 };
-const WHICH = [[/^(tee|tank|sailor|long)/, 'jersey'], [/^turtle/, 'knit'], [/^hoodie/, 'fleece'], [/^(shorts|pants|wide|apron|backpack)/, 'twill'], [/^jacket/, 'wool'], [/^(skirt|midi|dress)/, 'wool'], [/^cape/, 'velvet'], [/^scarf/, 'knit'], [/^tights/, 'nylon'], [/^(ankle|knee|thigh)/, 'sock'], [/^(sneaker|boots|choker)/, 'leather']];
+const WHICH = [[/^(tee|tank|sailor|long)/, 'jersey'], [/^turtle/, 'knit'], [/^hoodie/, 'fleece'], [/^(shorts|pants|wide|apron|backpack)/, 'twill'], [/^jacket/, 'wool'], [/^(skirt|midi|dress)/, 'pleat'], [/^cape/, 'wool'], [/^scarf/, 'knit'], [/^tights/, 'solid'], [/^(ankle|knee|thigh)/, 'sock'], [/^(sneaker|boots|choker)/, 'leather']];
 const fabricOf = (id) => FABRIC[(WHICH.find(([re]) => re.test(id)) || [0, 'solid'])[1]];
 
 const NOISE = `
@@ -26,13 +26,12 @@ float fNoise(vec3 x){ vec3 i = floor(x), f = fract(x); f = f*f*(3.-2.*f);
 const FABRIC_GLSL = `${NOISE}
 varying vec3 vRest; varying vec2 vCloth; uniform float uFold, uScale, uDepth; uniform int uWeave;
 float foldAt(vec3 p){
-  // 斜着拉的长褶：手臂上顺着手臂走，身上竖着走
-  bool arm = abs(p.x) > .2; vec3 q = arm ? vec3(p.x*9., p.y*26., p.z*26.) : vec3(p.x*24., p.y*7., p.z*22.);
-  q += 2.2*vec3(fNoise(p*9.+3.), fNoise(p*9.+7.), fNoise(p*9.+11.));
-  float a = 1.-abs(2.*fNoise(q)-1.), b = 1.-abs(2.*fNoise(q*1.9+5.)-1.);
-  // 手肘、腰、膝盖处褶子多
-  float w = .55 + .7*exp(-pow((abs(p.x)-.40)/.06,2.)) + (arm?0.:.5*exp(-pow((p.y-1.0)/.07,2.)) + .5*exp(-pow((p.y-.47)/.07,2.)));
-  return (a*a*.7 + b*b*.3) * w;
+  // 大而少的软褶，集中在手肘、腋下、腰和膝盖；平整的地方留白
+  bool arm = abs(p.x) > .2; vec3 q = arm ? vec3(p.x*13., p.y*7., p.z*7.) : vec3(p.x*9., p.y*8., p.z*9.);
+  q += 1.3*vec3(fNoise(p*6.+3.), fNoise(p*6.+7.), fNoise(p*6.+11.));
+  float a = 1.-abs(2.*fNoise(q)-1.);
+  float w = arm ? .35 + .9*exp(-pow((abs(p.x)-.38)/.07,2.)) : .2 + .8*exp(-pow((p.y-.99)/.08,2.)) + .7*exp(-pow((p.y-.47)/.08,2.)) + .5*exp(-pow((abs(p.x)-.15)/.05,2.));
+  return smoothstep(.35, 1., a) * w;
 }
 float weaveAt(vec2 u){
   vec2 q = u / uScale; float f = 1. - smoothstep(.25, .7, max(fwidth(q.x), fwidth(q.y))); if (f <= 0. || uWeave == 0) return 0.;
@@ -62,17 +61,21 @@ function patchSkin(m, wrap) {
   };
   m.customProgramCacheKey = () => 'skin';
 }
+/** 给动画材质加布料：在它自己的着色代码里扰动法线，明暗跟着褶子走 */
 function patchFabric(m, f, meters) {
-  m.onBeforeCompile = (s) => {
+  const own = m.onBeforeCompile, key = m.customProgramCacheKey;
+  m.onBeforeCompile = (s, r) => {
+    own(s, r);
     Object.assign(s.uniforms, { uFold: { value: f.fold }, uScale: { value: f.scale }, uDepth: { value: f.depth }, uWeave: { value: f.weave }, uMeters: { value: meters } });
-    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vRest; varying vec2 vCloth; uniform vec2 uMeters;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvRest = position; vCloth = uv * uMeters;');
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\n${FABRIC_GLSL}`)
-      .replace('#include <map_fragment>', '#include <map_fragment>\nfloat fd = uFold > 0. ? foldAt(vRest) : 0., wv = weaveAt(vCloth);\ndiffuseColor.rgb *= (uFold > 0. ? mix(.86, 1.05, fd) : 1.) * (uWeave > 0 ? mix(.9, 1.06, wv) : 1.);')
-      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal = bump(-vViewPosition, normal, fd * uFold + wv * uDepth, faceDirection);');
+    const put = (stage, at, code) => { if (!s[stage].includes(at)) console.error('[desk-pet] three-vrm 的材质代码变了，布料纹理没生效：', at); s[stage] = s[stage].replace(at, code); };
+    put('vertexShader', '#include <common>', '#include <common>\nvarying vec3 vRest; varying vec2 vCloth; uniform vec2 uMeters;');
+    put('vertexShader', '#include <begin_vertex>', '#include <begin_vertex>\nvRest = position; vCloth = uv * uMeters;');
+    put('fragmentShader', '#include <common>', `#include <common>\n${FABRIC_GLSL}`);
+    put('fragmentShader', 'vec3 nonPerturbedNormal = normal;', 'vec3 nonPerturbedNormal = normal;\nfloat fd = uFold > 0. ? foldAt(vRest) : 0., wv = weaveAt(vCloth);\nnormal = bump(-vViewPosition, normal, fd * uFold + wv * uDepth, faceDirection);');
+    put('fragmentShader', 'vec3 col = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse;', 'vec3 col = (reflectedLight.directDiffuse + reflectedLight.indirectDiffuse) * (uWeave > 0 ? mix(.86, 1.04, wv) : 1.);');
   };
-  m.customProgramCacheKey = () => 'fabric';
+  m.customProgramCacheKey = () => `${key()},fabric`;
 }
-
 /** 桌宠只有几百像素高，4K 贴图白占显存 */
 function shrink(tex, max) {
   const w = tex.image.width, h = tex.image.height; if (w <= max && h <= max) return tex;
@@ -81,74 +84,81 @@ function shrink(tex, max) {
 }
 
 export function createFinish({ renderer, scene, sun, ambient, root }) {
-  let env = null, on = false, rim = null;
-  const toonLight = { sun: sun.intensity, sunColor: sun.color.clone(), ambient: ambient.intensity };
-  const tints = new WeakMap(), probe = document.createElement('canvas').getContext('2d', { willReadFrequently: true }); probe.canvas.width = probe.canvas.height = 1;
-  const tint = (map) => { if (!map || !map.image) return new THREE.Color(1, 1, 1); if (!tints.has(map)) { probe.drawImage(map.image, 0, 0, 1, 1); const d = probe.getImageData(0, 0, 1, 1).data; tints.set(map, new THREE.Color().setRGB(d[0] / 255, d[1] / 255, d[2] / 255, THREE.SRGBColorSpace)); } return tints.get(map); };
-  const made = new Map(); // 动画材质 → 质感材质
-  const hidden = new THREE.MeshBasicMaterial({ visible: false });
+  let on = false, real = false, rim = null;
+  const toonLight = { sun: sun.intensity, ambient: ambient.intensity };
+  const cloths = new Map(); // 动画材质 → 带布料的版本
 
-  function lights(rich) {
-    if (rich && !env) {
-      const pm = new THREE.PMREMGenerator(renderer), room = new RoomEnvironment(); env = pm.fromScene(room, 0.05).texture; pm.dispose(); room.dispose();
-      rim = new THREE.DirectionalLight(0xcfe0ff, 0); scene.add(rim, rim.target);
-      sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.012; sun.shadow.radius = 5;
-      Object.assign(sun.shadow.camera, { left: -1.1, right: 1.1, top: 1.2, bottom: -1.2, near: 0.1, far: 8 }); sun.shadow.camera.updateProjectionMatrix();
-      sun.target.position.set(0, 0.95, 0); scene.add(sun.target);
-    }
-    scene.environment = rich ? env : null; scene.environmentIntensity = 0.42;
-    sun.castShadow = rich; renderer.shadowMap.enabled = rich; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    sun.intensity = rich ? 2.15 : toonLight.sun; ambient.intensity = rich ? 0.42 : toonLight.ambient;
-    sun.color.set(rich ? 0xfff1e2 : 0xffffff);
-    if (rim) rim.intensity = rich ? 1.1 : 0;
+  function shadows(want) {
+    sun.castShadow = renderer.shadowMap.enabled = want; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    if (!want) return;
+    sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.012; sun.shadow.radius = 5;
+    Object.assign(sun.shadow.camera, { left: -1.1, right: 1.1, top: 1.2, bottom: -1.2, near: 0.1, far: 8 }); sun.shadow.camera.updateProjectionMatrix();
+    sun.target.position.set(0, 0.95, 0); scene.add(sun.target);
+  }
+  function lights(want) {
+    shadows(want);
+    if (!want) sun.target.position.set(0, 0, 0);
+    sun.intensity = want ? toonLight.sun * 0.96 : toonLight.sun; ambient.intensity = toonLight.ambient; sun.color.set(want ? 0xfffaf4 : 0xffffff);
   }
 
-  function rich(toon, mesh) {
-    const name = toon.name || '', cloth = /^衣服_/.test(mesh.name) ? mesh.name.slice(3) : null;
-    let m = made.get(toon);
+  function cloth(toon, mesh) {
+    let m = cloths.get(toon);
     if (!m) {
-      if (/SKIN/.test(name) && !cloth) { m = new THREE.MeshPhysicalMaterial({ roughness: 0.56, sheen: 0.25, sheenRoughness: 0.5, sheenColor: new THREE.Color('#ffd9cc'), specularIntensity: 0.45 }); patchSkin(m, 0.42); m.envMapIntensity = 0.9; }
-      else if (/HAIR/.test(name) && !cloth) { m = new THREE.MeshPhysicalMaterial({ roughness: 0.42, anisotropy: 0.85, anisotropyRotation: Math.PI / 2, specularIntensity: 0.75, sheen: 0.3, sheenRoughness: 0.35 }); }
-      else {
-        const f = cloth ? fabricOf(cloth) : FABRIC.solid;
-        m = new THREE.MeshPhysicalMaterial({ roughness: f.rough, sheen: f.sheen, sheenRoughness: 0.6, specularIntensity: f.rough < 0.6 ? 0.8 : 0.35 });
-        if (cloth) { const img = toon.map && toon.map.image, big = img && img.width > 300; patchFabric(m, f, big ? new THREE.Vector2(img.width / 1210, img.height / 1210) : new THREE.Vector2(0.1, 0.1)); } // 自带贴图 1 米 = 1210 像素，其余一格 10 厘米
-      }
-      m.name = name; made.set(toon, m);
-      toon.addEventListener('dispose', () => { m.dispose(); made.delete(toon); });
+      const id = mesh.name.slice(3), f = FABRIC[(WHICH.find(([re]) => re.test(id)) || [0, 'solid'])[1]], img = toon.map && toon.map.image;
+      m = toon.clone(); m.isOutline = false; m.side = toon.side;
+      m.shadingToonyFactor = 0.12; m.shadingShiftFactor = -0.12; m.shadeColorFactor.setRGB(0.6, 0.5, 0.6); // 暗部偏暖紫，不发灰
+      if (f.shine) { m.parametricRimColorFactor.setRGB(f.shine, f.shine, f.shine); m.parametricRimFresnelPowerFactor = 3; }
+      patchFabric(m, f, img && img.width > 300 ? new THREE.Vector2(img.width / 1210, img.height / 1210) : new THREE.Vector2(0.1, 0.1)); // 自带贴图 1 米 = 1210 像素，其余一格 10 厘米
+      cloths.set(toon, m); toon.addEventListener('dispose', () => { m.dispose(); cloths.delete(toon); });
     }
-    if (m.map !== toon.map) { m.map = toon.map; m.needsUpdate = true; }
-    m.color.copy(toon.color); m.side = toon.side; m.alphaTest = toon.alphaTest; m.transparent = toon.transparent;
-    if (m.sheen && !/SKIN/.test(name)) m.sheenColor.copy(cloth ? tint(toon.map) : toon.color).multiplyScalar(0.8).addScalar(0.015); // 绒毛光跟着布的颜色走，黑衣服才不会发灰
+    m.map = m.shadeMultiplyTexture = toon.map; m.color.copy(toon.color).multiplyScalar(0.93); // 留点余量，白衣服才看得出褶子
     return m;
   }
-  const isToon = (m) => m && m.isMToonMaterial;
-  // 眼睛、眉毛、嘴的线条本来就是画的，保持动画材质
-  const convert = (m) => isToon(m) && (/SKIN|HAIR/.test(m.name) || !/^(Face|Eye|N00)/i.test(m.name.replace(/^N\d+_\d+_\d+_/, '')) );
+  /** 描边从黑线换成同色系的深色细线 */
+  function line(outline, base) {
+    if (!outline.userData.line) outline.userData.line = [outline.outlineColorFactor.clone(), outline.outlineWidthFactor];
+    const c = tint(base.map).clone().multiply(base.color); outline.outlineColorFactor.copy(c.multiplyScalar(0.32)); outline.outlineWidthFactor = outline.userData.line[1] * 0.8;
+  }
+  const tints = new WeakMap(), probe = document.createElement('canvas').getContext('2d', { willReadFrequently: true }); probe.canvas.width = probe.canvas.height = 1;
+  function tint(map) { if (!map || !map.image) return new THREE.Color(1, 1, 1); if (!tints.has(map)) { probe.drawImage(map.image, 0, 0, 1, 1); const d = probe.getImageData(0, 0, 1, 1).data; tints.set(map, new THREE.Color().setRGB(d[0] / 255, d[1] / 255, d[2] / 255, THREE.SRGBColorSpace)); } return tints.get(map); }
 
   return {
-    get on() { return on; },
-    /** 换回动画材质（捏脸代码只认动画材质，改之前先调用） */
-    restore() { root.traverse((o) => { if (o.userData.toon) { o.material = o.userData.toon; delete o.userData.toon; o.castShadow = o.receiveShadow = false; } }); },
+    /** 换回原来的材质（捏脸代码只认它们，改之前先调用） */
+    restore() {
+      root.traverse((o) => {
+        if (!o.userData.toon) return;
+        o.material = o.userData.toon; delete o.userData.toon; o.castShadow = o.receiveShadow = false;
+        for (const m of [].concat(o.material)) if (m.userData.line) { m.outlineColorFactor.copy(m.userData.line[0]); m.outlineWidthFactor = m.userData.line[1]; delete m.userData.line; }
+      });
+    },
     apply(want) {
-      if (want !== on) { on = want; lights(on); root.traverse((o) => { if (!o.isMesh) return; [].concat(o.material).forEach((m) => { m.needsUpdate = true; }); });
+      if (want !== on) {
+        on = want; lights(on);
+        root.traverse((o) => { if (o.isMesh) [].concat(o.material).forEach((m) => { m.needsUpdate = true; }); });
         // three 每帧只上传一次网格，投影那一遍会把下一帧也记成「传过了」；关掉投影后的第一帧就漏传，脸和头发从此画不出来。推进一帧避开。
         if (!on) renderer.info.render.frame++;
       }
       if (!on) return;
       root.traverse((o) => {
         if (!o.isMesh || !o.visible || o.userData.toon) return;
-        const list = [].concat(o.material); if (!list.some(convert)) return;
-        o.userData.toon = o.material; o.castShadow = o.receiveShadow = true;
-        const next = list.map((m) => (m.isOutline ? hidden : convert(m) ? rich(m, o) : m));
-        o.material = Array.isArray(o.material) ? next : next[0];
+        const list = [].concat(o.material), base = list.find((m) => !m.isOutline); if (!base || !base.isMToonMaterial) return;
+        o.userData.toon = o.material; o.castShadow = true;
+        o.receiveShadow = !/^Face|FaceEye|EyeIris|EyeHighlight|EyeWhite/.test(base.name.replace(/^N\d+_\d+_\d+_/, '')) || /SKIN/.test(base.name);
+        for (const m of list) if (m.isOutline) line(m, base);
+        if (/^衣服_/.test(o.name)) o.material = list.map((m) => (m.isOutline ? m : cloth(m, o)));
       });
     },
     /** 灯跟着镜头转；a：镜头绕角色的弧度 */
-    aim(a) { if (rim) rim.position.set(-1.6 * Math.cos(a) - 2 * Math.sin(a), 2.4, -2 * Math.cos(a) + 1.6 * Math.sin(a)); if (on) sun.position.set(1.3 * Math.cos(a) + 2 * Math.sin(a), 2.9, 2 * Math.cos(a) - 1.3 * Math.sin(a)); },
+    aim(a) {
+      if (rim) rim.position.set(-1.6 * Math.cos(a) - 2 * Math.sin(a), 2.4, -2 * Math.cos(a) + 1.6 * Math.sin(a));
+      if (on || real) { const x = real ? 1.3 : 0.9, y = real ? 2.9 : 2.5; sun.position.set(x * Math.cos(a) + 2 * Math.sin(a), y, 2 * Math.cos(a) - x * Math.sin(a)); }
+    },
     /** 写实角色：保留模型自带的贴图，换上皮肤透光、头发高光 */
     realistic() {
-      on = true; lights(true);
+      real = true; shadows(true);
+      const pm = new THREE.PMREMGenerator(renderer), room = new RoomEnvironment(); scene.environment = pm.fromScene(room, 0.05).texture; scene.environmentIntensity = 0.42; pm.dispose(); room.dispose();
+      sun.intensity = 2.15; sun.color.set(0xfff1e2); ambient.intensity = 0.42;
+      rim = new THREE.DirectionalLight(0xcfe0ff, 1.1); scene.add(rim, rim.target);
       root.traverse((o) => {
         if (!o.isMesh) return; o.castShadow = o.receiveShadow = true;
         o.material = [].concat(o.material).map((src) => {
