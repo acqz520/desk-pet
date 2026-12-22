@@ -14,6 +14,7 @@ const SIZE_PRESETS = [['小', 0.6], ['中', 1], ['大', 1.5], ['特大', 2]];
 // 内置角色，托盘菜单「角色」里切换（记住选择）。也可用环境变量换成任意模型：PET_MODEL=models/xxx/xxx.model3.json（或 .vrm） npm start
 const CHARACTERS = [
   ['3D 女孩（全身、手指、腿都能动）', 'Pixiv', 'models/vrm/Pixiv.vrm'],
+  ['3D 街头双马尾', 'AvatarSample_B', 'models/vrm/AvatarSample_B.vrm'],
   ['3D 少年 Seed-san', 'Seed-san', 'models/vrm/Seed-san.vrm'],
   ['写实女孩（试样）', 'Real', 'models/vrm/Real.vrm'],
   ['2D Mao（手臂能举起、挥手）', 'Mao', 'models/Mao/Mao.model3.json'],

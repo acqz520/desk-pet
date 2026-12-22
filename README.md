@@ -22,7 +22,7 @@ macOS 菜单栏会出现 🐾：**单击直接显示 / 隐藏桌宠**（隐藏�
   - 2D 角色：触发 `TapBody` 动作
 - Q 版：托盘菜单「Q 版（四头身，更可爱）」一键切换，只对 3D 女孩和自己捏的角色有效
 - 调大小：托盘菜单「大小」选小/中/大/特大，或鼠标放在角色上按住 ⌘ 滚轮微调（40%–250%，不超过屏幕高度）；缩放时脚的位置不动，大小重启后保留
-- 换角色：托盘菜单「角色」选 3D 女孩（默认，全身、手指、腿都能动）、3D 少年 Seed-san、2D Mao、2D Hiyori，重启后记住
+- 换角色：托盘菜单「角色」选 3D 女孩（默认，全身、手指、腿都能动）、3D 街头双马尾、3D 少年 Seed-san、写实女孩（试样）、2D Mao、2D Hiyori，重启后记住
 - 限 30fps，降低常驻耗电
 - 面捕：摄像头驱动角色转头、点头、歪头、眨眼、眼珠、张嘴、笑、挑眉；拍得到上半身时还驱动身体转向、侧倾和手臂（头身分离），见下节
 
@@ -84,7 +84,7 @@ macOS 菜单栏会出现 🐾：**单击直接显示 / 隐藏桌宠**（隐藏�
 
 代码：`renderer/look.mjs` 是数据格式和选项，`renderer/vrm-custom.mjs` 改身形和颜色，`renderer/wardrobe.mjs` 做衣服，`renderer/accessories.mjs` 做发型和配饰，`renderer/cloth-sim.mjs` 是裙子和围裙的布料模拟，`renderer/finish.mjs` 是插画画风和写实角色的灯光、材质，`renderer/pose.mjs` 是站姿和手势（写「手放哪、脚踩哪」，自动算关节），`renderer/motion.mjs` 排小动作和表情，`renderer/effects.mjs` 画爱心、星星和脚下的影子，`studio/` 是网页。改完跑 `npm run character -- looks`（约 45 秒，可加 `wear`、`pose`、`act` 等只出一张），再打开 `demo/out/look-*.jpg` 逐格看有没有穿模、好不好看。
 
-局限：只支持这一个底子，Seed-san 和 2D 角色不能捏；只有裙子和围裙有布料模拟，袖子、外套下摆不会飘；短裙高抬腿时会露出里面的黑色打底裤。
+局限：只支持这一个底子，别的角色不能捏（街头双马尾是官方条款不允许）；只有裙子和围裙有布料模拟，袖子、外套下摆不会飘；短裙高抬腿时会露出里面的黑色打底裤。
 
 ## 写实角色（试样）
 
@@ -144,7 +144,7 @@ __pet.tracker.stats.lastParams.ParamBodyAngleZ;  // 约 -5：镜像后身体往�
 npm run demo   # 起本地服务器（127.0.0.1:5179）
 ```
 
-- 实时播放：打开 http://127.0.0.1:5179/demo/index.html ，点画面从头播放；默认是 3D 角色（14 个动作，含手指、抬腿、侧踢、深蹲）；`?model=Seed-san`、`?model=Mao`、`?model=Hiyori` 换角色
+- 实时播放：打开 http://127.0.0.1:5179/demo/index.html ，点画面从头播放；默认是 3D 角色（14 个动作，含手指、抬腿、侧踢、深蹲）；`?model=AvatarSample_B`、`?model=Seed-san`、`?model=Mao`、`?model=Hiyori` 换角色
 - 抽帧检查：`demo/index.html?record=1&snap=3.1,18` 用和录制相同的逐帧计算，只把这几个时刻存成 `demo/out/snap-<秒>.jpg`
 - 录视频：`npm run character -- record <模型名>`
 
@@ -157,6 +157,7 @@ npm run demo   # 起本地服务器（127.0.0.1:5179）
 ## 授权
 
 - 3D 女孩（pixiv）和 Seed-san（VirtualCast, Inc.，要求署名）：模型文件里写明所有人可用、企业可商用、可修改再分发。
+- 3D 街头双马尾：VRoid 官方样例 `AvatarSample_B`，来自 pixiv 官方仓库 [ChatVRM](https://github.com/pixiv/ChatVRM)，企业可商用、可修改再分发、不用署名。[官方条款](https://vroid.pixiv.help/hc/ja/articles/4402394424089-AvatarSample-A-B-C)另外规定：不能拿它做捏人服务，不能收费转卖文件，不能暗示 pixiv 背书。
 - 写实女孩：来自 [TalkingHead](https://github.com/met4citizen/TalkingHead) 的 `mpfb.glb`，作者写明 CC0。同目录其它人物只限非商用，别换错。
 - Cubism Core 和 Mao、Hiyori 模型属于 Live2D Inc.，个人和评估用途免费；商用前要看 Live2D 的 SDK 发布授权和模型的 Free Material License。
 - 所以 `vendor/` 和 `models/` 都在 `.gitignore` 里。
