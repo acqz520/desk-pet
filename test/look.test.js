@@ -48,10 +48,36 @@ test('外来数据：越界夹住、不认识的丢掉、坏颜色丢掉', async
   const s = L.sanitizeLook({ sliders: { eyeSize: 99, head: 'x', hack: 1, leg: NaN }, colors: { hair: '#FF0000', eye: 'url(x)', __proto__: 1 }, acc: ['halo', 'nope', 'halo'] });
   assert.equal(s.sliders.eyeSize, 1); assert.equal(s.sliders.head, 0); assert.equal(s.sliders.leg, 0); assert.ok(!('hack' in s.sliders));
   assert.deepEqual(s.colors, { hair: '#ff0000' }); assert.deepEqual(s.acc, ['halo']);
+  const w = L.sanitizeLook({ picks: { top: 'hoodie', bottom: '<b>', x: 1 }, text: 'a\nb一二三四五六七八九', sliders: { blush: -1 } });
+  assert.equal(w.picks.top, 'hoodie'); assert.equal(w.picks.bottom, 'shorts'); assert.ok(!('x' in w.picks)); assert.equal(w.text, 'ab一二三四五六'); assert.equal(w.sliders.blush, 0);
   for (const bad of [null, 1, 'x', []]) assert.deepEqual(L.sanitizeLook(bad), L.defaultLook());
 });
 test('分享码能还原；乱码给出能看懂的错误', async () => {
-  const L = await mod, k = L.randomLook();
+  const L = await mod, k = { ...L.randomLook(), text: '你好🐱' };
   assert.deepEqual(L.decodeLook(` ${L.encodeLook(k)}\n`), k);
   assert.throws(() => L.decodeLook('hello'), /不是捏脸分享码/); assert.throws(() => L.decodeLook('PET1.@@'), /不完整/);
+});
+
+test('老存档（没有衣服这些字段）照样能读，补成默认', async () => {
+  const L = await mod, s = L.sanitizeLook({ v: 1, sliders: { eyeSize: 0.5 }, colors: { hair: '#112233' }, acc: ['tail'] });
+  assert.equal(s.sliders.eyeSize, 0.5); assert.equal(s.picks.top, 'tee'); assert.deepEqual(s.acc, ['tail']);
+});
+test('一键风格里的每一项都是认识的', async () => {
+  const L = await mod;
+  for (const { id, look } of L.STYLES) {
+    const s = L.sanitizeLook(look);
+    for (const [k, v] of Object.entries(look.sliders)) assert.equal(s.sliders[k], v, `${id} ${k}`);
+    for (const [k, v] of Object.entries(look.colors)) assert.equal(s.colors[k], v, `${id} ${k}`);
+    for (const [k, v] of Object.entries(look.picks)) assert.equal(s.picks[k], v, `${id} ${k}`);
+    assert.deepEqual([...s.acc].sort(), [...look.acc].sort(), id);
+  }
+});
+test('只随机一页时别的不动；头顶大件只留一样', async () => {
+  const L = await mod, base = L.sanitizeLook(L.STYLES[1].look);
+  for (let i = 0; i < 40; i++) {
+    const r = L.randomLook(Math.random, 'wear', base);
+    assert.deepEqual(r.sliders, base.sliders); assert.deepEqual(r.acc, base.acc); assert.equal(r.colors.hair, base.colors.hair); assert.equal(r.picks.hairStyle, base.picks.hairStyle);
+    assert.ok(L.randomLook().acc.filter((a) => L.HATS.includes(a)).length <= 1);
+  }
+  assert.deepEqual(L.toggleAcc(['catEars', 'tail'], 'witch'), ['tail', 'witch']); assert.deepEqual(L.toggleAcc(['tail'], 'tail'), []);
 });

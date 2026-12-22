@@ -15,21 +15,24 @@
     <div class="views" role="group" aria-label="镜头">
       <button type="button" data-view="face">看脸</button><button type="button" data-view="body">看全身</button>
     </div>
+    <button type="button" class="photo" id="photo">拍照</button>
     <div class="moods" role="group" aria-label="试试表情">
       <button type="button" data-mood="smile">微笑</button><button type="button" data-mood="laugh">大笑</button><button type="button" data-mood="shut">闭眼</button><button type="button" data-mood="wave">挥手</button>
     </div>
   </section>
   <section class="panel" aria-label="调节">
     <div class="tabs" role="tablist">
+      <button type="button" role="tab" id="t-style" aria-controls="tab" data-tab="style">风格</button>
       <button type="button" role="tab" id="t-face" aria-controls="tab" data-tab="face">脸</button>
+      <button type="button" role="tab" id="t-hair" aria-controls="tab" data-tab="hair">头发</button>
       <button type="button" role="tab" id="t-body" aria-controls="tab" data-tab="body">体型</button>
-      <button type="button" role="tab" id="t-color" aria-controls="tab" data-tab="color">颜色</button>
+      <button type="button" role="tab" id="t-wear" aria-controls="tab" data-tab="wear">衣服</button>
       <button type="button" role="tab" id="t-acc" aria-controls="tab" data-tab="acc">配饰</button>
     </div>
     <div class="body" id="tab" role="tabpanel" tabindex="-1"></div>
     <footer>
       <div class="tools">
-        <button type="button" id="random">随机一个</button><button type="button" id="undo" disabled>撤销</button><button type="button" id="reset">重置</button><button type="button" id="share">分享码</button>
+        <button type="button" id="random">全部随机</button><button type="button" id="undo" disabled>撤销</button><button type="button" id="reset">重置</button><button type="button" id="share">分享码</button>
       </div>
       <button type="button" class="go" id="desk">放到桌面</button>
     </footer>

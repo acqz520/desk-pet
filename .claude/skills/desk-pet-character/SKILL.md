@@ -8,6 +8,8 @@ description: 给 desk-pet 换角色的完整流程：查授权、体检模型、
 命令在 `scripts/character.mjs`（`npm run character` 看用法），产物都在 `demo/out/`，不进仓库。
 **模型名** = `models/vrm/<模型名>.vrm`（3D）或 `models/<模型名>/<模型名>.model3.json`（2D）。
 
+只是想换衣服、发型、长相，不用换模型：用 README「捏脸换装」。新增衣服或配饰时，先读 [PITFALLS.md](PITFALLS.md) 的「捏脸和衣服」。
+
 ## 1. 定授权
 
 先定能不能用，再碰文件。完成标准：能说出作者、能否商用、要不要署名、能否再分发，并且每条有出处（文件自带声明或下载页链接）。
