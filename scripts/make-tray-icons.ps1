@@ -1,5 +1,5 @@
 ﻿# 生成托盘爪印图标：assets/tray.png（显示）和 assets/tray-sleep.png（隐藏），带 @1.25x/@1.5x/@2x/@3x，
-# Electron 按屏幕缩放自动挑。Windows / Linux 用；macOS 菜单栏仍用文字 🐾 / 💤。
+# Electron 按屏幕缩放自动挑。macOS、Windows、Linux 都用这一套。
 # 用法：powershell -ExecutionPolicy Bypass -File scripts/make-tray-icons.ps1
 Add-Type -AssemblyName System.Drawing
 $out = Join-Path $PSScriptRoot '..\assets'

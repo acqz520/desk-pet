@@ -162,23 +162,22 @@ global.__deskPet = {
   sendDance,
   setDanceSpeed,
   get dance() { return dance; },
-  state: () => ({ model: settings.model, chibi: settings.chibi, characters: trayMenu && trayMenu.items.find((i) => i.label === '角色').submenu.items.map((i) => [i.label, i.checked]), visible: !!(win && win.isVisible()), title: tray && tray.getTitle(), menu: trayMenu && trayMenu.items[0].label, saved: settings.visible }),
+  state: () => ({ model: settings.model, chibi: settings.chibi, characters: trayMenu && trayMenu.items.find((i) => i.label === '角色').submenu.items.map((i) => [i.label, i.checked]), visible: !!(win && win.isVisible()), menu: trayMenu && trayMenu.items[0].label, saved: settings.visible }),
 };
 
 function updateTrayIcon() {
   if (!tray) return;
   const visible = win ? win.isVisible() : settings.visible !== false;
-  if (process.platform === 'darwin') tray.setTitle(visible ? '🐾' : '💤');
-  else tray.setImage(trayIcon(visible));
+  tray.setImage(trayIcon(visible));
   tray.setToolTip(visible ? 'desk-pet：点击隐藏，右键打开菜单' : 'desk-pet 已隐藏：点击显示，右键打开菜单');
 }
 
-// Windows / Linux 托盘不显示文字，要一张图：暖橘爪印 = 显示中，灰爪印 = 已隐藏。
+// 状态栏 / 托盘图标，各系统用同一套：暖橘爪印 = 显示中，灰爪印 = 已隐藏。
 // 图在 assets/，带 @1.5x/@2x 等多档，Electron 按屏幕缩放自动挑；改样子跑 scripts/make-tray-icons.ps1。
 const trayIcon = (visible) => nativeImage.createFromPath(path.join(ROOT, 'assets', visible ? 'tray.png' : 'tray-sleep.png'));
 
 function createTray() {
-  tray = new Tray(process.platform === 'darwin' ? nativeImage.createEmpty() : trayIcon(settings.visible !== false));
+  tray = new Tray(trayIcon(settings.visible !== false));
   tray.on('click', (e) => (e.ctrlKey ? tray.popUpContextMenu(trayMenu) : togglePet()));
   tray.on('right-click', () => tray.popUpContextMenu(trayMenu));
   updateTrayIcon();
