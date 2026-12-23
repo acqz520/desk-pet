@@ -9,6 +9,7 @@ import { createClearance } from './clearance.mjs';
 import { canCustomize, createCustomizer } from './vrm-custom.mjs';
 import { sanitizeLook } from './look.mjs';
 import { PART_NAMES, faceParts, facePresets, faceTargets, gaze, readFaceTraits, weakGrin } from './vrm-face.mjs';
+import { reachFoot } from './leg-ik.mjs';
 import { REST } from './pose.mjs';
 import { createDirector, createMotion } from './motion.mjs';
 import { createEffects } from './effects.mjs';
@@ -194,19 +195,26 @@ export async function createVrmAvatar({ canvas, url, width, height, pixelRatio =
   const seenAt = {}, held = {}; // 每根骨骼上次看见是什么时候、什么角度
   const move = { x: 0, lift: 0 }; // 左右走动、跳起
   let dance = null; // 照着整段算好的舞跳：{ solver, data, sample, roam }
-  const grip = {}, pin = { left: null, right: null }, slide = { x: 0, z: 0 }; // 每根骨头跟得多紧；踩实的脚钉在哪；为了不打滑整个人挪了多少
-  /** 踩实的脚钉在原地：真人和角色腿长比例不同，只照搬关节角度脚会在地上滑 */
+  const grip = {}, pin = { left: null, right: null }, hold = { left: 0, right: 0 }, smooth01 = (t) => t * t * (3 - 2 * t), slide = { x: 0, z: 0 }; // 每根骨头跟得多紧；踩实的脚钉在哪；为了不打滑整个人挪了多少
+  /** 踩实的脚钉在原地、贴着地：真人和角色腿长比例不同，只照搬关节角度，脚会打滑、悬空。身子先挪一点，剩下的弯腿补上 */
   function plantFeet(dt, planted) {
-    const v = new THREE.Vector3(), want = []; vrm.scene.updateMatrixWorld(true);
+    const v = new THREE.Vector3(), want = [], spot = {}; vrm.scene.updateMatrixWorld(true);
     for (const s of ['left', 'right']) {
-      if (!planted[s] || !node[s + 'Foot']) { pin[s] = null; continue; }
+      if (!node[s + 'Foot']) continue;
+      hold[s] = clamp(hold[s] + (planted[s] ? dt : -dt) / 0.1, 0, 1); // 踩下、抬起各用 0.1 秒过渡，不跳
+      if (!planted[s] && !hold[s]) { pin[s] = null; continue; }
       const p = node[s + 'Foot'].getWorldPosition(v); if (!pin[s]) pin[s] = { x: p.x + slide.x, z: p.z + slide.z };
-      pin[s].x += (p.x - pin[s].x) * dt * 0.6; pin[s].z += (p.z - pin[s].z) * dt * 0.6; // 慢慢松回画面里的真实位置，不越挪越远
-      want.push([pin[s].x - p.x, pin[s].z - p.z]);
+      if (planted[s]) { pin[s].x += (p.x - pin[s].x) * dt * 0.6; pin[s].z += (p.z - pin[s].z) * dt * 0.6; want.push([pin[s].x - p.x, pin[s].z - p.z]); } // 慢慢松回画面里的真实位置，不越挪越远
+      spot[s] = pin[s];
     }
     const to = want.length ? [0, 1].map((k) => clamp(want.reduce((q, w) => q + w[k], 0) / want.length, -0.3 * size, 0.3 * size)) : [slide.x * Math.exp(-dt * 2), slide.z * Math.exp(-dt * 2)];
     const k = 1 - Math.exp(-dt * 30); slide.x += (to[0] - slide.x) * k; slide.z += (to[1] - slide.z) * k;
-    node.hips.position.x += slide.x; node.hips.position.z += slide.z;
+    node.hips.position.x += slide.x; node.hips.position.z += slide.z; vrm.scene.updateMatrixWorld(true);
+    const side = new THREE.Vector3(1, 0, 0).applyQuaternion(node.hips.getWorldQuaternion(new THREE.Quaternion()));
+    for (const s of Object.keys(spot)) {
+      const p = node[s + 'Foot'].getWorldPosition(new THREE.Vector3()), d = new THREE.Vector3(spot[s].x, rest[s + 'Foot'][1], spot[s].z).sub(p).multiplyScalar(smooth01(hold[s])).clampLength(0, 0.2 * size);
+      if (d.length() > 1e-4) reachFoot(node[s + 'UpperLeg'], node[s + 'LowerLeg'], node[s + 'Foot'], p.add(d), side);
+    }
   }
   function trackedPose(dt, p, bones) {
     const target = idlePose(); swing.a = swing.v = 0; vrm.scene.rotation.z = 0; vrm.scene.position.set(0, 0, 0);
@@ -295,7 +303,7 @@ export async function createVrmAvatar({ canvas, url, width, height, pixelRatio =
     /** 照着一段舞跳。data：DanceClean.cleanDance 的结果；roam：最多离中间多远（米）。之后每帧先调 danceAt(秒)，再 update */
     startDance(data, { roam = 0.32 } = {}) {
       dance = { data, roam, solver: self.BodySolver.createBodySolver({ mirror: data.mirror, rest: { ...self.BodySolver.defaultRest(), ...rest }, dead: { yaw: 0, pitch: 0, roll: 0 }, visible: 0.2, lean: data.lean }) };
-      pin.left = pin.right = null; slide.x = slide.z = 0;
+      pin.left = pin.right = null; hold.left = hold.right = 0; slide.x = slide.z = 0;
     },
     /** 摆成第 t 秒的样子；跳完了返回 false */
     danceAt(t) {

@@ -116,6 +116,12 @@
       runs(params, (a, b) => { if (b - a < 3) return; const seg = params.slice(a, b); for (const q of Object.keys(seg[0])) { const eye = /Eye|Mouth/.test(q), v = smooth(median3(seg.map((p) => p[q])), eye ? 1 : 4); v.forEach((x, i) => { params[a + i] = { ...params[a + i], [q]: x }; }); } });
       for (let i = from; i < to; i++) { const j = i - from; out[i] = { params: params[j], pose: { lm: lm[j], world: world[j] }, hands: { left: hands.left[j], right: hands.right[j] }, root: root[j] }; }
     });
+    // 脸不到 100 像素高时眼睛只有几个像素，再戴个眼镜就会被当成一直半闭着：长时间的闭眼不信，只留一下就过去的眨眼
+    const px = raw.filter((f) => f.facePx).map((f) => f.facePx);
+    if (px.length && quantile(px, 0.5) < 100) runs(out.map((f) => f && f.params), (a, b) => {
+      const W = Math.round(fps * 0.17), near = (v, fn) => v.map((_, i) => fn(...v.slice(Math.max(0, i - W), i + W + 1))), v = out.slice(a, b).map((f) => (f.params.ParamEyeLOpen + f.params.ParamEyeROpen) / 2), base = near(near(v, Math.max), Math.min);
+      v.forEach((x, i) => { const open = clamp(1 - 1.5 * Math.max(0, base[i] - x - 0.15), 0, 1); out[a + i].params = { ...out[a + i].params, ParamEyeLOpen: open, ParamEyeROpen: open }; });
+    });
     // 摄像头架得高低不同，整段的头和身子会一直偏着：按中间值扶正
     const got = out.filter(Boolean), mid = (v, max) => (v.length ? clamp(quantile(v, 0.5), -max, max) : 0), nod = mid(got.filter((f) => f.params).map((f) => f.params.ParamAngleY), 12);
     for (const f of got) if (f.params) {

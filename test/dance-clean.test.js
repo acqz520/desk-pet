@@ -80,6 +80,13 @@ test('命令行：视频、角色、选项写错都直接说清楚', () => {
   for (const [a, why] of [[['没有这个.mp4'], /✗ 找不到视频 没有这个\.mp4/], [[__filename, '没这个角色'], /✗ 没有 models\/vrm\/没这个角色\.vrm/], [[__filename, '--miror'], /✗ 看不懂 --miror/]]) { const r = run(...a); assert.equal(r.status, 1, r.stdout + r.stderr); assert.match(r.stdout, why); }
 });
 
+test('脸拍得很小时，长时间半闭眼是看不清，当睁眼；一下就过去的眨眼留着；脸够大就照原样', () => {
+  const eyes = (facePx) => { const f = film(120, wave).map((f, i) => { const v = i >= 30 && i < 33 ? 0 : i >= 60 ? 0.35 : 0.8; return { ...f, facePx, params: { ParamAngleX: 0, ParamAngleY: 0, ParamAngleZ: 0, ParamEyeLOpen: v, ParamEyeROpen: v } }; }); return clean(f).frames.map((x) => x.params.ParamEyeLOpen); };
+  const small = eyes(40), big = eyes(200);
+  assert.ok(small[90] > 0.9, `看不清时睁着 ${small[90]}`); assert.ok(small[10] > 0.9); assert.ok(small[31] < 0.4, `眨眼还在 ${small[31]}`);
+  assert.ok(Math.abs(big[90] - 0.35) < 0.05, `拍得清楚，闭眼就是闭眼 ${big[90]}`);
+});
+
 test('播放：两帧之间取中间，跳完返回空', () => {
   const d = clean(film(30, wave)), a = d.frames[10].pose.world[15].y, b = d.frames[11].pose.world[15].y;
   assert.ok(Math.abs(sampleDance(d, 10.5 / FPS).pose.world[15].y - (a + b) / 2) < 1e-6);

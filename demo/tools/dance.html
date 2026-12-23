@@ -29,8 +29,8 @@ async function moveSource(names) { // 领舞：真人用不同比例的身体，
 }
 const mirror = Q.has('mirror'), src = Q.has('moves') ? await moveSource(Q.get('moves').split(',')) : await videoSource(Q.get('src'));
 if (Q.has('secs')) src.duration = Math.min(src.duration, +Q.get('secs'));
-const t0 = performance.now(), raw = await scanDance(src, { fps: FPS, mirror, onProgress: (p) => { window.progress = p; } }); if (!raw) throw new Error('没看完');
-if (Q.has('dump')) await fetch('/__save?path=demo/out/dance-raw.json', { method: 'POST', body: JSON.stringify(raw, (k, v) => (typeof v === 'number' ? +v.toFixed(4) : v)) }); // 调纠错时在 Node 里反复跑
+const t0 = performance.now(), raw = Q.has('raw') ? await (await fetch('../out/dance-raw.json')).json() : await scanDance(src, { fps: FPS, mirror, onProgress: (p) => { window.progress = p; } }); if (!raw) throw new Error('没看完');
+if (Q.has('dump') && !Q.has('raw')) await fetch('/__save?path=demo/out/dance-raw.json', { method: 'POST', body: JSON.stringify(raw, (k, v) => (typeof v === 'number' ? +v.toFixed(4) : v)) }); // 调纠错时在 Node 里反复跑；下次加 &raw=1 直接用它，不用重新识别
 const scanned = performance.now(), dance = self.DanceClean.cleanDance(raw), cleaned = performance.now();
 
 const L = Math.min(1280, Math.round((H * src.width) / src.height / 2) * 2), R = 640, a = await load(model, R, mirror); if (a.customizable) { a.setLook(freshLook()); }

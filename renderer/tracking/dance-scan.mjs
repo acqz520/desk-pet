@@ -56,6 +56,7 @@ export async function scanDance(source, { fps = 30, mirror = false, onProgress =
         const fr = m.face.detect(faceCrop(img, nx, ny, side)), fl = fr.faceLandmarks[0];
         if (fl && facesAgree(fl, (k) => [(P(k)[0] - nx) / side + 0.5, (P(k)[1] - ny) / side + 0.5])) {
           f.params = mapper.update(fl, ts, 1, null, aspect, null, fr.facialTransformationMatrixes?.[0]?.data).params;
+          f.facePx = Math.hypot(fl[10].x - fl[152].x, fl[10].y - fl[152].y) * side; // 脸在原画面里有多高（像素），太小时眼睛看不清
           head = fl.map((p) => ({ x: (nx + (p.x - 0.5) * side) / w, y: (ny + (p.y - 0.5) * side) / h })); // 提亮时按脸的亮度算
         }
         for (const [k, wr, el, finger] of [['left', 15, 13, 19], ['right', 16, 14, 20]]) {
