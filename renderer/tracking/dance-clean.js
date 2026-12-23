@@ -47,7 +47,39 @@
   const mixPts = (a, b, t) => a.map((p, i) => ({ x: p.x + (b[i].x - p.x) * t, y: p.y + (b[i].y - p.y) * t, z: p.z + (b[i].z - p.z) * t, ...(p.visibility !== undefined && { visibility: p.visibility + (b[i].visibility - p.visibility) * t }) }));
   /** 把连续有值的几段分别处理 */
   function runs(items, fn) { let a = -1; for (let i = 0; i <= items.length; i++) { if (i < items.length && items[i]) { if (a < 0) a = i; } else if (a >= 0) { fn(a, i); a = -1; } } }
-  const smoothPts = (frames, w) => { const n = frames[0].length, out = frames.map((f) => f.map((p) => ({ ...p }))); if (frames.length < 3) return out; for (let i = 0; i < n; i++) for (const q of AX) { const v = smooth(median3(frames.map((f) => f[i][q])), w); v.forEach((x, k) => { out[k][i][q] = x; }); } return out; };
+  /** 三阶差分惩罚的平滑（Whittaker）：out 尽量贴着 v，又尽量不突然变速。w：每帧信几分；p：每处要多平顺（越大越平）。cols：同一组权重的几条曲线一起解 */
+  function whittaker(cols, w, p) {
+    const n = w.length; if (n < 4) return cols.map((v) => [...v]);
+    const D = [-1, 3, -3, 1], B = [0, 1, 2, 3].map(() => new Float64Array(n)); // B[k][i] = A[i][i+k]，对称带状
+    for (let i = 0; i < n; i++) B[0][i] = w[i] + 1e-9;
+    for (let i = 0; i + 3 < n; i++) for (let a = 0; a < 4; a++) for (let b = a; b < 4; b++) B[b - a][i + a] += p[i + 1] * D[a] * D[b];
+    for (let i = 0; i < n; i++) for (let k = 1; k <= 3 && i + k < n; k++) { const f = B[k][i] / B[0][i]; for (let j = k; j <= 3 && i + j < n; j++) B[j - k][i + k] -= f * B[j][i]; } // LDL 分解
+    return cols.map((v) => {
+      const x = Float64Array.from(v, (q, i) => q * w[i]);
+      for (let i = 0; i < n; i++) for (let k = 1; k <= 3 && i + k < n; k++) x[i + k] -= (B[k][i] / B[0][i]) * x[i];
+      for (let i = n - 1; i >= 0; i--) { let q = x[i]; for (let k = 1; k <= 3 && i + k < n; k++) q -= B[k][i] * x[i + k]; x[i] = q / B[0][i]; }
+      return Array.from(x);
+    });
+  }
+  /** 前后各 R 帧的平均 */
+  const around = (v, R) => { const S = [0]; for (const x of v) S.push(S[S.length - 1] + x); return v.map((_, i) => { const a = Math.max(0, i - R), b = Math.min(v.length, i + R + 1); return (S[b] - S[a]) / (b - a); }); };
+  const stiff = (hz, fps) => (2 * Math.sin(Math.PI * Math.min(hz, 0.45 * fps) / fps)) ** -6; // 截止频率 → 惩罚系数
+  /**
+   * 几条一起动的曲线（一个点的 x、y、z，或一个四元数）去抖：慢的地方压得狠，快的地方放开，忽然飞出去又回来的不信。
+   * hz：[静止时, 最快时] 的截止频率；fast：每秒动多少算最快；conf：每帧原本信几分
+   */
+  function steady(cols, fps, { hz, fast, conf = null }) {
+    const n = cols[0].length; if (n < 4) return cols.map((v) => [...v]);
+    const base = conf || new Array(n).fill(1), flat = new Array(n).fill(stiff((hz[0] + hz[1]) / 2, fps)); let w = base, x = whittaker(cols, w, flat), p = flat;
+    for (let turn = 0; turn < 3; turn++) {
+      const v = blur(w.map((_, i) => { const a = Math.max(0, i - 1), b = Math.min(n - 1, i + 1); return Math.hypot(...x.map((c) => c[b] - c[a])) * fps / (b - a); }), fps * 0.06);
+      p = v.map((s) => stiff(hz[0] + (hz[1] - hz[0]) * Math.min(1, s / fast), fps));
+      const r = w.map((_, i) => Math.hypot(...x.map((c, k) => c[i] - cols[k][i]))), far = around(r, 2 * fps).map((q) => 3 * q + 1e-6); // 和周围一两秒的抖动比，大得离谱的才不信
+      w = base.map((q, i) => q / (1 + Math.max(0, r[i] / far[i] - 0.5) ** 2 * 4)); x = whittaker(cols, w, p);
+    }
+    return x;
+  }
+  const smoothPts = (frames, fps, opt) => { const n = frames[0].length, out = frames.map((f) => f.map((p) => ({ ...p }))); for (let i = 0; i < n; i++) steady(AX.map((q) => frames.map((f) => f[i][q])), fps, opt(i, frames)).forEach((v, k) => v.forEach((x, j) => { out[j][i][AX[k]] = x; })); return out; };
 
   /** 左右认反：正反两种读法里挑前后最连贯的；看得见脸时，正对镜头的那种更可信 */
   function fixSides(frames, aspect) {
@@ -91,25 +123,39 @@
     return { frames: out, k };
   }
 
+  /** 踩没踩实不来回闪：中间断了一两帧的接上，只踩了一两帧的不算 */
+  function settle(on, fps) {
+    const least = Math.max(2, Math.round(fps * 0.1)), out = [...on];
+    for (const v of [true, false]) for (let i = 0; i < out.length; i++) { if (out[i] === v) continue; let k = i; while (k < out.length && out[k] !== v) k++; if (k - i < least && i > 0 && k < out.length) out.fill(v, i, k); i = k; }
+    return out;
+  }
+
   /** 整个人走到哪、跳多高（米），脚什么时候踩实（踩实的脚不该滑） */
-  function rootOf(frames, k, aspect, fps) {
+  function rootOf(seen, k, aspect, fps) {
+    const frames = seen.map((f) => ({ lm: f.lm.map((p) => ({ x: p.x - f.pan[0], y: p.y - f.pan[1] })) })); // 扣掉镜头自己的移动，站着不动的脚才不漂
     const n = frames.length, hip = frames.map((f, i) => ((f.lm[23].x + f.lm[24].x) / 2) * aspect / k[i]), x0 = quantile(hip, 0.5), FEET = { left: [27, 29, 31], right: [28, 30, 32] };
     const low = frames.map((f) => Math.max(...[...FEET.left, ...FEET.right].map((q) => f.lm[q].y))), R = Math.round(fps * 0.6);
     const ground = blur(low.map((_, i) => quantile(low.slice(Math.max(0, i - R), i + R + 1), 0.9)), fps * 0.3);
-    const x = smooth(hip.map((v) => v - x0), 3), lift = smooth(low.map((v, i) => { const u = (ground[i] - v) / k[i]; return u < 0.04 ? 0 : Math.min(u, 0.8); }), 2);
-    const planted = (side, i) => { const [a, , t] = FEET[side], j = Math.max(1, Math.min(n - 1, i)), v = [a, t].map((q) => Math.hypot((frames[j].lm[q].x - frames[j - 1].lm[q].x) * aspect, frames[j].lm[q].y - frames[j - 1].lm[q].y) * fps / k[i]); return Math.min(...v) < 0.35 && (ground[i] - Math.max(...FEET[side].map((q) => frames[i].lm[q].y))) / k[i] < 0.07; };
-    return frames.map((_, i) => ({ x: x[i], lift: Math.max(0, lift[i]), planted: { left: planted('left', i), right: planted('right', i) } }));
+    const x = steady([hip.map((v) => v - x0)], fps, { hz: [1, 4], fast: 2 })[0], up = low.map((v, i) => { const u = (ground[i] - v) / k[i]; return u < 0.04 ? 0 : Math.min(u, 0.8); });
+    runs(up, (a, b) => { if (Math.max(...up.slice(a, b)) < 0.07) for (let i = a; i < b; i++) up[i] = 0; }); // 只高出几厘米：多半是踮脚，或者脚尖没认准，不当成跳
+    const lift = smooth(up, 2);
+    const planted = (side, i) => { const [a, , t] = FEET[side], j = Math.max(1, Math.min(n - 1, i)), v = [a, t].map((q) => Math.hypot((frames[j].lm[q].x - frames[j - 1].lm[q].x) * aspect, frames[j].lm[q].y - frames[j - 1].lm[q].y) * fps / k[i]); return Math.min(...v) < 0.25 && (ground[i] - Math.max(...FEET[side].map((q) => frames[i].lm[q].y))) / k[i] < 0.07; };
+    const down = { left: settle(frames.map((_, i) => planted('left', i)), fps), right: settle(frames.map((_, i) => planted('right', i)), fps) };
+    return frames.map((_, i) => ({ x: x[i], lift: Math.max(0, lift[i]), planted: { left: down.left[i], right: down.right[i] } }));
   }
+
+  // [静止时, 最快时] 保留多少 Hz 以内的动作。画面坐标先轻轻去掉尖刺，算完前后方向再压狠一点：有标准答案的八段动作上，压得比这轻，抖和误差都更大
+  const LM = () => ({ hz: [4, 9], fast: 0.45 }), WORLD = () => ({ hz: [1.5, 4], fast: 4 }), HAND = () => ({ hz: [2, 6], fast: 0.6 });
 
   /** raw：scanDance 的输出。返回 { fps, mirror, frames: [{ params, pose, hands, root } | null] } */
   function cleanDance({ fps, aspect, mirror = false, frames: raw }) {
-    const gap = Math.round(fps * 0.5), out = raw.map(() => null);
-    const body = bridge(raw.map((f) => (f.lm && f.world ? { lm: f.lm, world: f.world, hands: f.hands, params: f.params } : null)), gap, (a, b, t) => ({ lm: mixPts(a.lm, b.lm, t), world: mixPts(a.world, b.world, t), hands: { left: null, right: null }, params: null }));
+    const gap = Math.round(fps * 0.5), out = raw.map(() => null), pans = []; raw.forEach((f, i) => pans.push([0, 1].map((q) => (i ? pans[i - 1][q] : 0) + (f.pan ? f.pan[q] : 0)))); // 从开头算起，镜头让背景一共漂了多少
+    const body = bridge(raw.map((f, i) => (f.lm && f.world ? { lm: f.lm, world: f.world, hands: f.hands, params: f.params, pan: pans[i] } : null)), gap, (a, b, t) => ({ lm: mixPts(a.lm, b.lm, t), world: mixPts(a.world, b.world, t), hands: { left: null, right: null }, params: null, pan: a.pan.map((v, q) => v + (b.pan[q] - v) * t) }));
     runs(body, (from, to) => {
-      let part = fixSides(body.slice(from, to), aspect); const lm = smoothPts(part.map((f) => f.lm), 2), fixed = fixDepth(part.map((f, i) => ({ ...f, lm: lm[i] })), aspect, fps), world = smoothPts(fixed.frames.map((f) => f.world), 3), root = rootOf(fixed.frames, fixed.k, aspect, fps);
+      let part = fixSides(body.slice(from, to), aspect); const lm = smoothPts(part.map((f) => f.lm), fps, LM), fixed = fixDepth(part.map((f, i) => ({ ...f, lm: lm[i] })), aspect, fps), world = smoothPts(fixed.frames.map((f) => f.world), fps, WORLD), root = rootOf(fixed.frames, fixed.k, aspect, fps);
       // 踩实的脚放平：脚跟脚尖离得近，识别抖一点就翘起来
       for (const [s, heel, toe] of [['left', 29, 31], ['right', 30, 32]]) blur(root.map((r) => (r.planted[s] ? 1 : 0)), 1.5).forEach((w, i) => { const W = world[i]; W[toe].y += (W[heel].y - W[toe].y) * w; });
-      const hands = {}; for (const s of ['left', 'right']) { const h = bridge(part.map((f) => f.hands[s]), Math.round(fps * 0.4), mixPts); runs(h, (a, b) => { smoothPts(h.slice(a, b), 2).forEach((v, i) => { h[a + i] = v; }); }); hands[s] = h; }
+      const hands = {}; for (const s of ['left', 'right']) { const h = bridge(part.map((f) => f.hands[s]), Math.round(fps * 0.4), mixPts); runs(h, (a, b) => { smoothPts(h.slice(a, b), fps, HAND).forEach((v, i) => { h[a + i] = v; }); }); hands[s] = h; }
       const params = bridge(part.map((f) => f.params), gap, (a, b, t) => Object.fromEntries(Object.keys(a).map((q) => [q, a[q] + (b[q] - a[q]) * t])));
       // 歪头：脸小的时候单看脸会偏十几度，和两耳连线各占一半；整张脸的数值再前后抹一遍
       params.forEach((p, i) => { if (!p) return; const L = lm[i][7], R = lm[i][8], dx = (L.x - R.x) * aspect; if (dx < 0.02) return; const z = Math.atan2(L.y - R.y, dx) * 57.3 * (mirror ? -1 : 1); params[i] = { ...p, ParamAngleZ: (p.ParamAngleZ + clamp(z, -30, 30)) / 2 }; });
@@ -132,12 +178,5 @@
     return { fps, mirror, lean, frames: out };
   }
 
-  /** 舞的第 t 秒该摆成什么样（两帧之间取中间值）；超出长度返回 null */
-  function sampleDance(dance, t) {
-    const n = dance.frames.length, u = t * dance.fps; if (!(u >= 0) || u > n - 1) return null;
-    const i = Math.min(n - 1, Math.floor(u)), a = dance.frames[i], b = dance.frames[Math.min(n - 1, i + 1)], k = u - i; if (!a || !b || k < 0.02) return a || b;
-    const num = (x, y) => x + (y - x) * k, pts = (x, y) => (x && y ? mixPts(x, y, k) : x || y || null);
-    return { params: a.params && b.params ? Object.fromEntries(Object.keys(a.params).map((q) => [q, num(a.params[q], b.params[q])])) : a.params || b.params, pose: { lm: pts(a.pose.lm, b.pose.lm), world: pts(a.pose.world, b.pose.world) }, hands: { left: pts(a.hands.left, b.hands.left), right: pts(a.hands.right, b.hands.right) }, root: { x: num(a.root.x, b.root.x), lift: num(a.root.lift, b.root.lift), planted: a.root.planted } };
-  }
-  return { cleanDance, sampleDance };
+  return { cleanDance, math: { steady, blur, whittaker, stiff } };
 });

@@ -6,7 +6,7 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { createRig } = require('../demo/face-rig.js');
 const { createBodyRig } = require('../demo/body-rig.js');
-const { cleanDance, sampleDance } = require('../renderer/tracking/dance-clean.js');
+const { cleanDance } = require('../renderer/tracking/dance-clean.js');
 
 const base = JSON.parse(fs.readFileSync(path.join(__dirname, '../demo/base-face.json'), 'utf8')), face = createRig(base.landmarks, base.width, base.height), human = createBodyRig(face);
 const ASPECT = (face.width / 0.33) / (face.height / 0.5), PER_M = 0.5 * face.iod / face.height / 0.063, FPS = 30, S = Math.sin; // PER_M：一米占画面高度多少
@@ -77,7 +77,7 @@ test('脸和身体对不上时不采用：锁歪了的、认到别处去的都�
 
 test('命令行：视频、角色、选项写错都直接说清楚', () => {
   const run = (...a) => spawnSync(process.execPath, [path.join(__dirname, '../scripts/character.mjs'), 'dance', ...a], { encoding: 'utf8', timeout: 5000 });
-  for (const [a, why] of [[['没有这个.mp4'], /✗ 找不到视频 没有这个\.mp4/], [[__filename, '没这个角色'], /✗ 没有 models\/vrm\/没这个角色\.vrm/], [[__filename, '--miror'], /✗ 看不懂 --miror/]]) { const r = run(...a); assert.equal(r.status, 1, r.stdout + r.stderr); assert.match(r.stdout, why); }
+  for (const [a, why] of [[['没有这个.mp4'], /✗ 找不到视频 没有这个\.mp4/], [[__filename, '没这个角色'], /✗ 没有 models\/vrm\/没这个角色\.vrm/], [[__filename, '--miror'], /✗ 看不懂 --miror/], [[__filename, '--speed=快'], /✗ 速度要在 0\.25 到 3 之间，现在是 快/]]) { const r = run(...a); assert.equal(r.status, 1, r.stdout + r.stderr); assert.match(r.stdout, why); }
 });
 
 test('脸拍得很小时，长时间半闭眼是看不清，当睁眼；一下就过去的眨眼留着；脸够大就照原样', () => {
@@ -87,8 +87,11 @@ test('脸拍得很小时，长时间半闭眼是看不清，当睁眼；一下�
   assert.ok(Math.abs(big[90] - 0.35) < 0.05, `拍得清楚，闭眼就是闭眼 ${big[90]}`);
 });
 
-test('播放：两帧之间取中间，跳完返回空', () => {
-  const d = clean(film(30, wave)), a = d.frames[10].pose.world[15].y, b = d.frames[11].pose.world[15].y;
-  assert.ok(Math.abs(sampleDance(d, 10.5 / FPS).pose.world[15].y - (a + b) / 2) < 1e-6);
-  assert.equal(sampleDance(d, 1), null); assert.equal(sampleDance(d, -0.1), null);
+test('镜头在平移：站着不动的脚照样算踩实，人也没有走动', () => {
+  const v = 0.35 * PER_M / ASPECT / FPS, still = film(90, () => ({})), bad = still.map((f, i) => ({ ...f, pan: [i ? v : 0, 0], lm: f.lm.map((p) => ({ ...p, x: p.x + v * i })) })), out = clean(bad).frames; // 每秒漂 35 厘米
+  assert.ok(out.slice(5, 85).every((f) => f.root.planted.left && f.root.planted.right)); assert.ok(Math.abs(out[80].root.x - out[10].root.x) < 0.02, `走了 ${out[80].root.x - out[10].root.x}`);
+});
+
+test('踮脚、脚尖没认准：只高出五厘米不算跳', () => {
+  const out = clean(film(90, (t) => ({ lift: t > 1 && t < 1.3 ? 0.05 * PER_M : 0 }))).frames; assert.ok(out.every((f) => f.root.lift === 0));
 });

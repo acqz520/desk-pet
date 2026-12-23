@@ -48,8 +48,8 @@
     let last = performance.now();
     const loop = (now) => {
       requestAnimationFrame(loop);
-      if (now - last < 1000 / 30 - 2) return; // 常驻程序，限 30 帧省电
-      if (dancer) dancer.tick();
+      if (now - last < 1000 / (dancer?.state === 'dancing' ? 60 : 30) - 2) return; // 常驻程序，限 30 帧省电；跳舞动作快，画 60 帧才顺
+      if (dancer) dancer.tick(now);
       avatar.update((now - last) / 1000);
       keepInFrame(Math.min(0.1, (now - last) / 1000));
       last = now;
@@ -253,7 +253,9 @@
   if (is3d) {
     const { createDancer } = await import('./dance.mjs');
     dancer = createDancer({ avatar, say, onState: (s) => { if (pet) pet.danceState(s); } });
-    if (pet) pet.onDanceCmd(({ type, secs, url }) => {
+    if (pet) pet.onDanceCmd(({ type, secs, url, speed }) => {
+      if (speed) dancer.setSpeed(speed);
+      if (type === 'speed') return;
       if (type === 'stop') { dancer.stop(); return; }
       if (tracker || starting) stopTracking(); // 摄像头和身体只能给一边用
       if (type === 'record') dancer.record(secs); else if (type === 'file') dancer.file(url); else if (type === 'play') dancer.play();

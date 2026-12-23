@@ -3,6 +3,7 @@
 // 依赖页面先加载 face-mapping.js（FaceMapping）和 body-solver.js（BodySolver）。
 import { FilesetResolver, FaceLandmarker, PoseLandmarker, HandLandmarker } from '../../node_modules/@mediapipe/tasks-vision/vision_bundle.mjs';
 import { createEnhancer } from './enhance.mjs';
+import { panBetween } from './camera-pan.mjs';
 
 const at = (p) => new URL(p, import.meta.url).href;
 
@@ -30,6 +31,15 @@ export function facesAgree(face, body) {
   const tilt = Math.atan2(l[1] - r[1], l[0] - r[0]) - Math.atan2(L[1] - R[1], L[0] - R[0]); return wide < 0.15 * size || Math.abs(Math.atan2(Math.sin(tilt), Math.cos(tilt))) < 0.35; // 侧脸时两眼挨着，角度不准，不比
 }
 
+/** 逐帧看背景漂了多少（占画面宽、高的比例），人所在的方框不看 */
+function createPan(aspect) {
+  const W = 240, H = Math.round(W / aspect), c = document.createElement('canvas'), g = c.getContext('2d', { willReadFrequently: true }); c.width = W; c.height = H; g.imageSmoothingQuality = 'high'; let last = null;
+  return (img, lm) => {
+    g.drawImage(img, 0, 0, W, H); const d = g.getImageData(0, 0, W, H).data, now = new Float32Array(W * H), was = last; for (let i = 0; i < now.length; i++) now[i] = 0.3 * d[4 * i] + 0.59 * d[4 * i + 1] + 0.11 * d[4 * i + 2]; last = now;
+    if (!was || !lm) return [0, 0]; const xs = lm.map((p) => p.x), ys = lm.map((p) => p.y), [x, y] = panBetween(was, now, W, H, [(Math.min(...xs) - 0.04) * W, (Math.min(...ys) - 0.06) * H, (Math.max(...xs) + 0.04) * W, (Math.max(...ys) + 0.04) * H]); return [x / W, y / H];
+  };
+}
+
 /** 以 (cx, cy) 为中心、边长 side 的方块（画面像素）放大成小画布 */
 function createCrop(px) {
   const c = document.createElement('canvas'); c.width = c.height = px; const g = c.getContext('2d'); g.imageSmoothingQuality = 'high';
@@ -39,17 +49,17 @@ function createCrop(px) {
 /**
  * source：{ width, height, duration（秒）, frameAt(秒) → 能画到画布上的东西 }
  * mirror：角色像照镜子一样跳（自己对着摄像头录的）还是和画面同侧（现成的视频）
- * 返回 { fps, aspect, mirror, frames: [{ lm, world, params, hands: { left, right } }] }，没认出来的是 null
+ * 返回 { fps, aspect, mirror, frames: [{ lm, world, params, hands: { left, right }, pan }] }，没认出来的是 null；pan：镜头让背景比上一帧漂了多少
  */
 export async function scanDance(source, { fps = 30, mirror = false, onProgress = () => {}, cancelled = () => false } = {}) {
   const { width: w, height: h } = source, aspect = w / h, n = Math.max(1, Math.floor(source.duration * fps + 1e-6)), m = await models();
-  const mapper = self.FaceMapping.createFaceMapper({ mirror, calibrationFrames: 0 }), enhancer = createEnhancer(), faceCrop = createCrop(256), handCrop = createCrop(224), frames = [];
+  const mapper = self.FaceMapping.createFaceMapper({ mirror, calibrationFrames: 0 }), enhancer = createEnhancer(), faceCrop = createCrop(256), handCrop = createCrop(224), pan = createPan(aspect), frames = [];
   let head = null, turn = performance.now();
   try {
     for (let i = 0; i < n; i++) {
       if (cancelled()) return null;
-      const ts = Math.round((i * 1000) / fps) + 1, img = enhancer.process(await source.frameAt(i / fps), w, h, head);
-      const r = m.pose.detectForVideo(img, ts), lm = r.landmarks[0], world = r.worldLandmarks[0], f = { lm: lm || null, world: world || null, params: null, hands: { left: null, right: null } };
+      const ts = Math.round((i * 1000) / fps) + 1, pic = await source.frameAt(i / fps), img = enhancer.process(pic, w, h, head);
+      const r = m.pose.detectForVideo(img, ts), lm = r.landmarks[0], world = r.worldLandmarks[0], f = { lm: lm || null, world: world || null, params: null, hands: { left: null, right: null }, pan: pan(pic, lm) };
       if (lm) {
         const P = (k) => [lm[k].x * w, lm[k].y * h], d = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]), torso = Math.max(d(P(11), P(12)), 0.6 * d(P(11), P(23)), 0.6 * d(P(12), P(24)), 24); // 侧身时肩宽很小，看躯干长
         const [nx, ny] = [7, 8, 0].reduce((s, k) => [s[0] + P(k)[0] / 3, s[1] + P(k)[1] / 3], [0, 0]), side = torso * 1.15;

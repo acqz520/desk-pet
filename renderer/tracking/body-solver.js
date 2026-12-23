@@ -86,8 +86,8 @@
     return r;
   }
 
-  /** dead：躯干转多少度以内当没动；visible：可信度多少算看得见；lean：人站直时算出来前倾几度（实时面捕靠校准得到，跟视频跳舞时整段量好传进来） */
-  function createBodySolver({ mirror = true, rest = defaultRest(), dead = DEAD, visible = VISIBLE, lean = 0 } = {}) {
+  /** dead：躯干转多少度以内当没动；visible：可信度多少算看得见；lean：人站直时算出来前倾几度（实时面捕靠校准得到，跟视频跳舞时整段量好传进来）；spread：把手腕的自转分给前臂（跟视频跳舞时要看着整段分，见 dance-bake.js） */
+  function createBodySolver({ mirror = true, rest = defaultRest(), dead = DEAD, visible = VISIBLE, lean = 0, spread = true } = {}) {
     const R = (a, b) => norm(sub(rest[b], rest[a]));
     // 胸和胯各记各的零点：坐斜的时候两者歪的角度不一样
     const ZERO = { yaw: 0, pitch: 0, roll: 0 };
@@ -127,10 +127,10 @@
       const axis = R(s + 'LowerArm', s + 'Hand');
       let lower = lowerLocal, lowerW = qmul(armW, lower);
       const tw = twistOf(qmul(qinv(lowerW), handW), axis);
-      lower = qmul(lower, slerp(ID, tw, 0.7));
+      if (spread) lower = qmul(lower, slerp(ID, tw, 0.7));
       lowerW = qmul(armW, lower);
       out[s + 'LowerArm'] = lower;
-      const hl = limit(qmul(qinv(lowerW), handW), 95);
+      const hl = limit(qmul(qinv(lowerW), handW), spread ? 95 : 180);
       out[s + 'Hand'] = hl;
       const hw = qmul(lowerW, hl);
 

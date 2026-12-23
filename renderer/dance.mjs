@@ -18,9 +18,23 @@ function shotSource(shots, width, height) {
   return { width, height, duration: shots.at(-1).t, async frameAt(t) { while (k < shots.length - 1 && Math.abs(shots[k + 1].t - t) <= Math.abs(shots[k].t - t)) k++; const img = await createImageBitmap(await shots[k].blob); if (last) last.close(); last = img; return img; } };
 }
 
+/**
+ * 舞跳到第几秒。跟着自己的表匀速往前走，再慢慢往音乐的进度上靠：直接用 currentTime 的话，它一格一格地跳，动作会一顿一顿的。
+ * now() 返回毫秒；media：正在放的音乐（没有就传 null）
+ */
+export function createClock(now, media = null) {
+  let at = 0, last = null;
+  return (speed = 1) => {
+    const t = now(), dt = last === null ? 0 : Math.min(0.5, (t - last) / 1000); last = t; const playing = media && !media.paused && !media.ended;
+    if (media && media.paused && !media.ended) return at; // 音乐还没响，先等着
+    at += dt * speed; if (playing) { const off = media.currentTime - at; at = Math.abs(off) > 0.25 ? media.currentTime : at + Math.max(-0.5 * dt * speed, off * Math.min(1, dt * 2)); } // 差太多直接对上，差一点慢慢靠，不倒着走
+    return at;
+  };
+}
+
 /** onState：'idle' 没有舞 | 'ready' 有一段可以跳 | 'busy' 正在录、正在看 | 'dancing' */
 export function createDancer({ avatar, say, onState = () => {} }) {
-  let state = 'idle', job = 0, saved = null, clock = null, music = null;
+  let state = 'idle', job = 0, saved = null, clock = null, music = null, speed = 1, frameAt = 0;
   const set = (s) => { state = s; onState(s); }, rest = () => set(saved ? 'ready' : 'idle');
   const loading = store('readonly', (s) => s.get('last')).then((d) => { if (d && !saved && state === 'idle') { saved = d; rest(); } }).catch((e) => console.warn('[desk-pet] 上次的舞读不出来', e));
 
@@ -60,11 +74,9 @@ export function createDancer({ avatar, say, onState = () => {} }) {
   async function play() {
     if (!saved) return; stop(); const mine = ++job;
     avatar.startDance(saved.dance); set('dancing'); say('看我的！', 1500);
-    const t0 = performance.now(); clock = () => (performance.now() - t0) / 1000;
-    if (saved.sound) {
-      music = document.createElement('video'); music.src = URL.createObjectURL(saved.sound); music.playsInline = true; const el = music;
-      try { clock = () => 0; await el.play(); if (mine === job) clock = () => el.currentTime; } catch (e) { console.warn('[desk-pet] 声音放不出来，只跳舞', e); const t1 = performance.now(); if (mine === job) clock = () => (performance.now() - t1) / 1000; }
-    }
+    const now = () => frameAt; if (!saved.sound) { clock = createClock(now); return; }
+    music = document.createElement('video'); music.src = URL.createObjectURL(saved.sound); music.playsInline = true; music.playbackRate = speed; clock = createClock(now, music); // 调快调慢时音高不变
+    try { await music.play(); } catch (e) { if (mine !== job) return; console.warn('[desk-pet] 声音放不出来，只跳舞', e); clock = createClock(now); }
   }
   function stop() {
     const was = state; job += 1; clock = null; if (music) { music.pause(); URL.revokeObjectURL(music.src); music = null; }
@@ -75,7 +87,9 @@ export function createDancer({ avatar, say, onState = () => {} }) {
     record: (secs) => learn(async (mine) => ({ src: await record(secs, mine) }), { mirror: true }),
     file: (url) => learn(async () => { const r = await fetch(url); if (!r.ok) throw new Error('文件读不到'); const sound = await r.blob(); return { src: await videoSource(sound), sound }; }, { mirror: false }),
     play, stop,
-    /** 每帧画之前调 */
-    tick() { if (state === 'dancing' && clock && !avatar.danceAt(clock())) { stop(); say('跳完啦～', 2500); } },
+    /** 几倍速跳，正在跳的马上变 */
+    setSpeed(v) { speed = Math.min(3, Math.max(0.25, Number(v) || 1)); if (music) music.playbackRate = speed; }, get speed() { return speed; },
+    /** 每帧画之前调。t：这一帧的时刻（requestAnimationFrame 给的，间隔比现看表均匀） */
+    tick(t = performance.now()) { frameAt = t; if (state === 'dancing' && clock && !avatar.danceAt(clock(speed))) { stop(); say('跳完啦～', 2500); } },
   };
 }

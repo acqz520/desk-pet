@@ -50,7 +50,7 @@ let danceFile = null; // 这次选的视频，只有它能从项目外面读
 
 // 用户设置（目前只有缩放），存在 userData/settings.json，重启后保留。
 const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
-let settings = { scale: 1, visible: true, model: 'Pixiv', chibi: false };
+let settings = { scale: 1, visible: true, model: 'Pixiv', chibi: false, danceSpeed: 1 };
 function loadSettings() {
   try { settings = { ...settings, ...JSON.parse(fs.readFileSync(settingsFile(), 'utf8')) }; } catch { /* 第一次启动没有文件 */ }
 }
@@ -160,6 +160,7 @@ global.__deskPet = {
   danceWith,
   recordDance,
   sendDance,
+  setDanceSpeed,
   get dance() { return dance; },
   state: () => ({ model: settings.model, chibi: settings.chibi, characters: trayMenu && trayMenu.items.find((i) => i.label === '角色').submenu.items.map((i) => [i.label, i.checked]), visible: !!(win && win.isVisible()), title: tray && tray.getTitle(), menu: trayMenu && trayMenu.items[0].label, saved: settings.visible }),
 };
@@ -264,6 +265,7 @@ function buildTrayMenu() {
         { label: '照着视频跳…', enabled: canDance(), click: pickDance },
         { label: '再跳一遍', enabled: canDance() && dance === 'ready', click: () => sendDance({ type: 'play' }) },
       ]),
+    { label: '跳舞速度', enabled: canDance(), submenu: DANCE_SPEEDS.map(([label, v]) => ({ label, type: 'radio', checked: settings.danceSpeed === v, click: () => setDanceSpeed(v) })) },
     { type: 'separator' },
     { label: '始终置顶', type: 'checkbox', checked: win ? win.isAlwaysOnTop() : true, click: (item) => win.setAlwaysOnTop(item.checked, 'floating') },
     { label: '打开调试工具', click: () => win.webContents.openDevTools({ mode: 'detach' }) },
@@ -290,9 +292,11 @@ function sendTracking(cmd) {
 const canDance = () => /\.vrm$/i.test(modelPath()); // 2D 角色没有腿和手指的骨骼
 function sendDance(cmd) {
   if (!win) return;
-  if (cmd.type !== 'stop' && !win.isVisible()) setPetVisible(true); // 藏着的时候点了跳舞，先出来
-  win.webContents.send('dance-cmd', cmd);
+  if (!['stop', 'speed'].includes(cmd.type) && !win.isVisible()) setPetVisible(true); // 藏着的时候点了跳舞，先出来
+  win.webContents.send('dance-cmd', { ...cmd, speed: settings.danceSpeed });
 }
+const DANCE_SPEEDS = [['慢动作 0.5 倍', 0.5], ['原速', 1], ['1.25 倍', 1.25], ['1.5 倍', 1.5], ['2 倍（视频本身是慢放时用）', 2]];
+function setDanceSpeed(speed) { settings.danceSpeed = speed; saveSettings(); sendDance({ type: 'speed' }); buildTrayMenu(); }
 async function recordDance(secs) { if (await cameraAllowed()) sendDance({ type: 'record', secs }); }
 async function pickDance() {
   app.focus({ steal: true });
